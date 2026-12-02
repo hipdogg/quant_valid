@@ -171,8 +171,18 @@ def save_csv(path, header, rows):
         writer.writerows(rows)
 
 
-def run(args):
-    end = datetime.now(ZoneInfo("Asia/Seoul")).date() - timedelta(days=1)
+@dataclass(frozen=True)
+class Analysis:
+    start: date
+    end: date
+    session: date
+    total: int
+    received: int
+    eligible: int
+    picks: list[Plan]
+
+
+def analyze(end, workers, bars_csv=None):
     start = end - timedelta(days=119)
     stocks = []
     for market in ("KOSPI", "KOSDAQ"):
@@ -181,7 +191,7 @@ def run(args):
         print(f"{market} {len(listed):,}종목", file=sys.stderr, flush=True)
 
     data, failures = {}, []
-    with ThreadPoolExecutor(max_workers=args.workers) as pool:
+    with ThreadPoolExecutor(max_workers=workers) as pool:
         requests = {pool.submit(history, stock, start, end): stock for stock in stocks}
         for count, result in enumerate(as_completed(requests), 1):
             stock = requests[result]
@@ -193,8 +203,8 @@ def run(args):
                 print(f"일봉 수집 {count:,}/{len(stocks):,} (실패 {len(failures):,})",
                       file=sys.stderr, flush=True)
 
-    if args.bars_csv:
-        save_csv(args.bars_csv, (*Stock._fields, *Bar._fields),
+    if bars_csv:
+        save_csv(bars_csv, (*Stock._fields, *Bar._fields),
                  ((*stock, *bar) for stock in sorted(data) for bar in data[stock]))
     for stock, error in failures[:10]:
         print(f"수집 실패 {stock.code} {stock.name}: {error}", file=sys.stderr)
@@ -213,8 +223,16 @@ def run(args):
 
     plans = [plan for stock, bars in data.items() if (plan := screen(stock, bars, session))]
     picks = sorted(plans, key=lambda plan: (-plan.score, plan.stock.code))[:5]
-    print(f"수집 기간 {start} ~ {end} | 기준 거래일 {session}")
-    print(f"수집 성공 {len(data):,}/{len(stocks):,} | 조건 충족 {len(plans):,} | 선정 {len(picks)}")
+    return Analysis(start, end, session, len(stocks), len(data), len(plans), picks)
+
+
+def run(args):
+    end = datetime.now(ZoneInfo("Asia/Seoul")).date() - timedelta(days=1)
+    report = analyze(end, args.workers, args.bars_csv)
+    picks = report.picks
+    print(f"수집 기간 {report.start} ~ {report.end} | 기준 거래일 {report.session}")
+    print(f"수집 성공 {report.received:,}/{report.total:,} | "
+          f"조건 충족 {report.eligible:,} | 선정 {len(picks)}")
     print("순위  시장  코드    종목명  종가  진입가  손절가  익절가  점수")
     for rank, plan in enumerate(picks, 1):
         print(f"{rank:>4}  {plan.stock.market}  {plan.stock.code}  {plan.stock.name}  "

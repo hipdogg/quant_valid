@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#101c2e">
+<title>퀀트 투자 분석</title>
+<style>
+:root { color-scheme: light; font-family: -apple-system, BlinkMacSystemFont, "Malgun Gothic", sans-serif; color: #14243b; background: #f2f5f9; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+header { background: #101c2e; color: #f7faff; }
+.wrap { width: min(100% - 2rem, 64rem); margin: auto; }
+header .wrap { padding: 2.2rem 0 2.65rem; }
+.brand { margin: 0 0 1.2rem; color: #95dbcf; font-size: .9rem; font-weight: 700; }
+h1 { font-size: clamp(1.9rem, 5vw, 3rem); line-height: 1.2; margin: 0 0 1rem; letter-spacing: -.06em; }
+#session { color: #d9e5f4; margin: 0; font-variant-numeric: tabular-nums; }
+main { padding: 1.4rem 0 2.5rem; }
+.summary { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .55rem 1rem; margin-bottom: 1rem; }
+#status { margin: 0; color: #315467; font-size: .9rem; font-weight: 650; }
+#coverage { margin: 0; font-size: .9rem; color: #465871; }
+ol { display: grid; gap: .625rem; padding: 0; margin: 0; list-style: none; }
+li { display: grid; grid-template-columns: minmax(13rem, 1fr) minmax(19rem, 1.35fr); gap: 1rem; align-items: center; padding: 1rem 1.25rem; border: 1px solid #dce4ef; border-radius: .85rem; background: white; }
+.stock { display: flex; gap: .8rem; align-items: baseline; min-width: 0; }
+.rank { color: #46627d; font-size: .875rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+h2 { margin: 0; font-size: 1.125rem; overflow-wrap: anywhere; }
+.meta { margin: .35rem 0 0; font-size: .875rem; color: #4d6079; }
+dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .3rem; margin: 0; }
+dl div { padding-left: .75rem; border-left: 1px solid #e0e8f1; }
+dt { color: #52627a; font-size: .875rem; }
+dd { margin: .32rem 0 0; font-size: clamp(.95rem, 3.7vw, 1.125rem); font-weight: 750; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.stop dd { color: #a22b3e; }
+.target dd { color: #076b5d; }
+details { margin-top: 1.25rem; color: #445870; line-height: 1.6; }
+summary { cursor: pointer; }
+details p { margin: .5rem 0 0; }
+@media (max-width: 40rem) {
+  header .wrap { padding: 1.65rem 0 1.9rem; }
+  li { grid-template-columns: minmax(0, 1fr); padding: .9rem; gap: .85rem; }
+  dl { border-top: 1px solid #e0e8f1; padding-top: .7rem; }
+  dl div:first-child { border-left: 0; padding-left: 0; }
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <p class="brand">코스피 · 코스닥</p>
+    <h1>퀀트 투자 후보</h1>
+    <p id="session">기준 거래일 확인 중</p>
+  </div>
+</header>
+<main class="wrap">
+  <section class="summary" aria-label="분석 상태">
+    <p id="status" role="status">분석 상태를 불러오는 중입니다.</p>
+    <p id="coverage"></p>
+  </section>
+  <ol id="picks" aria-label="투자 후보 순위"></ol>
+  <details>
+    <summary>선정 및 가격 기준</summary>
+    <p>최근 120일 일봉에서 20·60거래일 모멘텀과 유동성, 변동성을 기준으로 최대 5종목을 선정합니다. 진입가는 기준일 고가 돌파 호가이며, 손절 폭은 14일 평균 실제 변동폭(ATR)의 약 1.5배입니다. 익절 폭은 손절 폭의 두 배 이상입니다.</p>
+    <p>시세 출처는 네이버 금융입니다. 전략 수익률은 백테스트로 검증되지 않았습니다.</p>
+  </details>
+</main>
+<script>
+const sessionText = document.querySelector('#session');
+const statusText = document.querySelector('#status');
+const coverage = document.querySelector('#coverage');
+const picks = document.querySelector('#picks');
+const number = new Intl.NumberFormat('ko-KR');
+let updatedAt;
+let nextPoll;
+
+function element(tag, text, style) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (style) node.className = style;
+  return node;
+}
+
+function pickRow(pick, index) {
+  const row = element('li');
+  const stock = element('div', undefined, 'stock');
+  const info = element('div');
+  info.append(element('h2', pick.name), element('p',
+    (pick.market === 'KOSPI' ? '코스피' : '코스닥') + ' · ' + pick.code, 'meta'));
+  stock.append(element('span', String(index + 1), 'rank'), info);
+  const prices = element('dl');
+  for (const [key, label] of [['entry', '진입가'], ['stop', '손절가'], ['target', '익절가']]) {
+    const price = element('div', undefined, key);
+    price.append(element('dt', label), element('dd', number.format(pick[key]) + '원'));
+    prices.append(price);
+  }
+  row.append(stock, prices);
+  return row;
+}
+
+async function refresh() {
+  let delay = 30000;
+  try {
+    const response = await fetch('/api/result', {cache: 'no-store'});
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    const {report, refreshing, failed} = await response.json();
+    if (report && report.updated_at !== updatedAt) {
+      updatedAt = report.updated_at;
+      sessionText.textContent = '기준 거래일 ' + report.session;
+      coverage.textContent = '수집 ' + number.format(report.received) + ' / ' +
+        number.format(report.total) + '종목 · 조건 충족 ' + number.format(report.eligible) + '종목';
+      picks.replaceChildren(...report.picks.map(pickRow));
+    }
+    let message = report?.picks.length ? '분석 완료' : '선정 조건을 충족한 종목이 없습니다.';
+    if (refreshing) {
+      message = report ? '최신 일봉 확인 중 · 이전 결과 표시' : '일봉을 수집하고 있습니다.';
+      delay = 5000;
+    } else if (failed) {
+      message = report ? '갱신 실패 · 마지막 성공 결과 표시' : '수집 실패 · 서버에서 다시 시도합니다.';
+    } else if (report && report.session !== report.end) {
+      message += ' · 조회일 일봉 미확인';
+    }
+    if (statusText.textContent !== message) statusText.textContent = message;
+  } catch (error) {
+    statusText.textContent = '서버와 연결할 수 없습니다. 다시 연결하는 중입니다.';
+  } finally {
+    nextPoll = setTimeout(refresh, delay);
+  }
+}
+
+refresh();
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted) {
+    clearTimeout(nextPoll);
+    refresh();
+  }
+});
+</script>
+</body>
+</html>
