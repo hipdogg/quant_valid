@@ -4,7 +4,7 @@
 
 ## 실행
 
-Python 3.10 이상, 시스템 IANA 시간대 데이터, 네이버 금융에 접속할 수 있는 인터넷 연결이 필요합니다.
+Python 3.9 이상, 시스템 IANA 시간대 데이터, 네이버 금융에 접속할 수 있는 인터넷 연결이 필요합니다.
 
 ```bash
 python quant_valid.py --csv picks.csv --bars-csv bars.csv
