@@ -12,7 +12,9 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, fields
 from datetime import date, datetime, timedelta
+from html import escape
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import NamedTuple
 from urllib.error import HTTPError
 from urllib.parse import urlencode
@@ -226,9 +228,93 @@ def analyze(end, workers, bars_csv=None):
     return Analysis(start, end, session, len(stocks), len(data), len(plans), picks)
 
 
+def save_report(path, report, generated_at):
+    cards = []
+    for rank, plan in enumerate(report.picks, 1):
+        market = {"KOSPI": "코스피", "KOSDAQ": "코스닥"}[plan.stock.market]
+        cards.append(f"""
+        <article>
+          <h2>{rank}. {escape(plan.stock.name)}</h2>
+          <p class="meta">{market} · {escape(plan.stock.code)} · 기준일 종가 {plan.close:,}원</p>
+          <dl>
+            <div><dt>진입가</dt><dd>{plan.entry:,}원</dd></div>
+            <div class="stop"><dt>손절가</dt><dd>{plan.stop:,}원</dd></div>
+            <div class="target"><dt>익절가</dt><dd>{plan.target:,}원</dd></div>
+          </dl>
+          <p class="meta">20거래일 수익률 {plan.return20_pct:+.1f}% ·
+             60거래일 수익률 {plan.return60_pct:+.1f}% ·
+             계획 손익비 {plan.reward_risk:.2f} 대 1</p>
+        </article>""")
+    content = "".join(cards) if cards else "<p>선정 조건을 충족한 종목이 없습니다.</p>"
+    page = f"""<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>퀀트 투자 보고서 · {report.session}</title>
+<style>
+body {{ margin: 0; color: #14243b; background: #f2f5f9;
+        font-family: -apple-system, BlinkMacSystemFont, sans-serif; line-height: 1.55; }}
+header {{ background: #101c2e; color: #f7faff; }}
+.wrap {{ width: min(100% - 2rem, 46rem); margin: auto; padding: 1.25rem 0; }}
+h1, h2, p {{ margin: 0; }}
+h1 {{ font-size: 1.65rem; margin-bottom: .5rem; }}
+h2 {{ font-size: 1.2rem; }}
+article {{ padding: 1rem; margin-top: .75rem; border-radius: .75rem;
+           background: white; border: 1px solid #dce4ef; break-inside: avoid; }}
+article p {{ margin-top: .4rem; }}
+.meta {{ color: #4d6079; font-size: .9rem; }}
+header .meta {{ color: #c7d6e8; }}
+dl {{ display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: .5rem; margin: .8rem 0; padding: .75rem 0; border-block: 1px solid #e0e8f1; }}
+dt {{ font-size: .875rem; }}
+dd {{ margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }}
+.stop dd {{ color: #a22b3e; }}
+.target dd {{ color: #076b5d; }}
+footer, .strategy {{ padding-top: 1rem; }}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <h1>퀀트 투자 보고서</h1>
+    <p><strong>기준 거래일 <time datetime="{report.session}">{report.session}</time></strong></p>
+    <p class="meta">생성 {generated_at:%Y-%m-%d %H:%M} KST ·
+       수집 기간 {report.start} ~ {report.end}</p>
+  </div>
+</header>
+<main class="wrap">
+  <p class="meta">코스피 · 코스닥 | 수집 성공 {report.received:,}/{report.total:,}종목 ·
+     조건 충족 {report.eligible:,}종목 · 선정 {len(report.picks)}종목</p>
+  <p class="strategy">진입가까지 상승해 해당 가격에 체결할 수 있을 때 매수를 검토합니다.
+     진입 후 손절가 이하 또는 익절가 이상에 도달하면 청산을 검토합니다.</p>
+  {content}
+  <footer class="meta">
+    <p>시세 출처는 네이버 금융입니다. 계획 손익비에는 수수료, 세금, 체결 가격 차이가 반영되지 않습니다.
+       전략 수익률은 백테스트로 검증하지 않았습니다.</p>
+  </footer>
+</main>
+</body>
+</html>
+"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as output:
+            temporary = Path(output.name)
+            output.write(page)
+        temporary.replace(path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 def run(args):
-    end = datetime.now(ZoneInfo("Asia/Seoul")).date() - timedelta(days=1)
+    seoul = ZoneInfo("Asia/Seoul")
+    end = datetime.now(seoul).date() - timedelta(days=1)
     report = analyze(end, args.workers, args.bars_csv)
+    report_path = args.report_dir / f"quant-report-{report.session}.html"
+    save_report(report_path, report, datetime.now(seoul))
     picks = report.picks
     print(f"수집 기간 {report.start} ~ {report.end} | 기준 거래일 {report.session}")
     print(f"수집 성공 {report.received:,}/{report.total:,} | "
@@ -237,6 +323,8 @@ def run(args):
     for rank, plan in enumerate(picks, 1):
         print(f"{rank:>4}  {plan.stock.market}  {plan.stock.code}  {plan.stock.name}  "
               f"{plan.close:,}  {plan.entry:,}  {plan.stop:,}  {plan.target:,}  {plan.score:.2f}")
+
+    print(f"보고서 저장: {report_path.resolve()}")
 
     if args.csv:
         columns = tuple(field.name for field in fields(Plan) if field.name != "stock")
@@ -248,6 +336,8 @@ def run(args):
 def main():
     parser = argparse.ArgumentParser(description="코스피·코스닥 모멘텀 전략 후보 분석")
     parser.add_argument("--workers", type=int, choices=range(1, 33), default=12, metavar="1–32")
+    parser.add_argument("--report-dir", type=Path, default=Path("reports"),
+                        help="HTML 보고서 저장 폴더 (기본값: reports)")
     parser.add_argument("--csv", type=Path, help="후보와 선정 지표를 CSV에 저장")
     parser.add_argument("--bars-csv", type=Path, help="수집 일봉을 CSV에 저장")
     args = parser.parse_args()
