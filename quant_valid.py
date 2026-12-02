@@ -241,9 +241,9 @@ def save_report(path, report, generated_at):
             <div class="stop"><dt>손절가</dt><dd>{plan.stop:,}원</dd></div>
             <div class="target"><dt>익절가</dt><dd>{plan.target:,}원</dd></div>
           </dl>
+          <p class="meta">선정 점수 {plan.score:.2f} · 계획 손익비 {plan.reward_risk:.2f} 대 1</p>
           <p class="meta">20거래일 수익률 {plan.return20_pct:+.1f}% ·
-             60거래일 수익률 {plan.return60_pct:+.1f}% ·
-             계획 손익비 {plan.reward_risk:.2f} 대 1</p>
+             60거래일 수익률 {plan.return60_pct:+.1f}% · ATR 비율 {plan.atr14_pct:.2f}%</p>
         </article>""")
     content = "".join(cards) if cards else "<p>선정 조건을 충족한 종목이 없습니다.</p>"
     page = f"""<!doctype html>
@@ -272,6 +272,8 @@ dd {{ margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; overflow-
 .stop dd {{ color: #a22b3e; }}
 .target dd {{ color: #076b5d; }}
 footer, .strategy {{ padding-top: 1rem; }}
+details {{ margin-top: 1rem; }}
+details p {{ margin-top: .5rem; }}
 </style>
 </head>
 <body>
@@ -289,6 +291,17 @@ footer, .strategy {{ padding-top: 1rem; }}
   <p class="strategy">진입가까지 상승해 해당 가격에 체결할 수 있을 때 매수를 검토합니다.
      진입 후 손절가 이하 또는 익절가 이상에 도달하면 청산을 검토합니다.</p>
   {content}
+  <details>
+    <summary>선정 조건과 점수 계산</summary>
+    <ul>
+      <li>거래 가능 종목 중 기준 거래일 일봉이 있고 유효 일봉이 61개 이상인 종목을 검사합니다.</li>
+      <li>종가 &gt; 20일 이동평균 &gt; 60일 이동평균이고, 20·60거래일 수익률이 각각 0%를 넘어야 합니다.</li>
+      <li>최근 20거래일 추정 거래대금 중앙값은 20억 원 이상,
+          종가 대비 14일 평균 실제 변동폭(ATR)은 0.5~7%여야 합니다.</li>
+    </ul>
+    <p>점수 = (20거래일 수익률 × 0.6 + 60거래일 수익률 × 0.4) ÷ (14일 ATR ÷ 종가)</p>
+    <p>조건을 충족한 종목을 점수순으로 최대 5개 선정합니다. 동점이면 종목코드 오름차순입니다.</p>
+  </details>
   <footer class="meta">
     <p>시세 출처는 네이버 금융입니다. 계획 손익비에는 수수료, 세금, 체결 가격 차이가 반영되지 않습니다.
        전략 수익률은 백테스트로 검증하지 않았습니다.</p>
