@@ -133,6 +133,26 @@ def tick(price):
     return 1000
 
 
+def atr14(bars):
+    return statistics.mean(
+        max(bar.high - bar.low, abs(bar.high - previous.close), abs(bar.low - previous.close))
+        for previous, bar in zip(bars[-15:-1], bars[-14:])
+    )
+
+
+def trade_levels(high, atr):
+    # Buy only on a break above the most recent session high.
+    step = tick(high)
+    entry = (high // step + 1) * step
+    raw_stop = entry - 1.5 * atr
+    step = tick(raw_stop)
+    stop = math.floor(raw_stop / step) * step
+    raw_target = entry + 2 * (entry - stop)
+    step = tick(raw_target)
+    target = math.ceil(raw_target / step) * step
+    return entry, stop, target
+
+
 def screen(stock, bars, session):
     if not stock.tradable or len(bars) < 61 or bars[-1].day != session:
         return None
@@ -142,25 +162,13 @@ def screen(stock, bars, session):
     momentum20 = close / bars[-21].close - 1
     momentum60 = close / bars[-61].close - 1
     turnover = int(statistics.median(bar.close * bar.volume for bar in bars[-20:]))
-    atr = statistics.mean(
-        max(bar.high - bar.low, abs(bar.high - previous.close), abs(bar.low - previous.close))
-        for previous, bar in zip(bars[-15:-1], bars[-14:])
-    )
+    atr = atr14(bars)
     volatility = atr / close
     if not (close > sma20 > sma60 and momentum20 > 0 and momentum60 > 0
             and turnover >= 2_000_000_000 and 0.005 <= volatility <= 0.07):
         return None
 
-    # Buy only on a break above the most recent session high.
-    high = bars[-1].high
-    step = tick(high)
-    entry = (high // step + 1) * step
-    raw_stop = entry - 1.5 * atr
-    step = tick(raw_stop)
-    stop = math.floor(raw_stop / step) * step
-    raw_target = entry + 2 * (entry - stop)
-    step = tick(raw_target)
-    target = math.ceil(raw_target / step) * step
+    entry, stop, target = trade_levels(bars[-1].high, atr)
     score = (0.6 * momentum20 + 0.4 * momentum60) / volatility
     return Plan(stock, session, close, entry, stop, target, score, 100 * momentum20,
                 100 * momentum60, 100 * volatility, turnover, (target - entry) / (entry - stop))
