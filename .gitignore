@@ -224,3 +224,7 @@ __marimo__/
 
 # Local dashboard results
 .quant-dashboard/
+
+# Xcode user state
+xcuserdata/
+DerivedData/
