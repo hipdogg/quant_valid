@@ -1,0 +1,245 @@
+"""Screen KOSPI and KOSDAQ stocks using completed daily bars."""
+import argparse
+import ast
+import csv
+import json
+import math
+import re
+import statistics
+import sys
+import time
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass, fields
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import NamedTuple
+from urllib.error import HTTPError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+from zoneinfo import ZoneInfo
+
+
+class Stock(NamedTuple):
+    code: str
+    name: str
+    market: str
+    tradable: bool
+
+
+class Bar(NamedTuple):
+    day: date
+    open: int
+    high: int
+    low: int
+    close: int
+    volume: int
+
+
+@dataclass(frozen=True)
+class Plan:
+    stock: Stock
+    day: date
+    close: int
+    entry: int
+    stop: int
+    target: int
+    score: float
+    return20_pct: float
+    return60_pct: float
+    atr14_pct: float
+    turnover20_krw: int
+    reward_risk: float
+
+
+def fetch(url, **params):
+    request = Request(
+        f"{url}?{urlencode(params)}",
+        headers={"User-Agent": "Mozilla/5.0", "Accept": "*/*"},
+    )
+    for attempt in range(3):
+        try:
+            with urlopen(request, timeout=12) as response:
+                return response.read().decode("utf-8-sig")
+        except OSError as error:
+            if attempt == 2 or (
+                isinstance(error, HTTPError) and error.code < 500
+                and error.code not in (408, 429)
+            ):
+                raise
+            time.sleep(2 ** attempt)
+
+
+def listed_stocks(market):
+    endpoint = f"https://m.stock.naver.com/api/stocks/marketValue/{market}"
+    def fetch_page(page):
+        payload = json.loads(fetch(endpoint, page=page, pageSize=100))
+        if not payload["stocks"] or payload["page"] != page:
+            raise ValueError(f"{market} 목록 페이지 {page} 누락")
+        return payload
+
+    first = fetch_page(1)
+    total = int(first["totalCount"])
+    page_count = math.ceil(total / first["pageSize"])
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        remaining_pages = list(pool.map(fetch_page, range(2, page_count + 1)))
+    rows = {row["itemCode"]: row for payload in (first, *remaining_pages)
+            for row in payload["stocks"]}
+    if len(rows) < total * 0.98:
+        raise ValueError(f"{market} 목록이 수집 중 변경되었습니다")
+    if len(rows) < total:
+        print(f"{market} 목록 중복 또는 변경: {len(rows):,}/{total:,}건 확인",
+              file=sys.stderr, flush=True)
+    return [
+        Stock(code, row["stockName"], market, row["tradableStatusCode"] == "ok")
+        for code, row in rows.items()
+        if row["stockEndType"] == "stock" and re.fullmatch(r"[0-9][0-9A-Z]{5}", code)
+    ]
+
+
+def history(stock, start, end):
+    raw = fetch(
+        "https://api.finance.naver.com/siseJson.naver",
+        symbol=stock.code, requestType=1, timeframe="day",
+        startTime=start.strftime("%Y%m%d"), endTime=end.strftime("%Y%m%d"),
+    )
+    # The provider uses Python-style quoted strings in its header.
+    rows = ast.literal_eval(raw.strip())
+    if not isinstance(rows, list) or (rows and rows[0][0] != "날짜"):
+        raise ValueError("일봉 응답 형식이 변경되었습니다")
+    bars = {}
+    for day, opening, high, low, close, volume, *_ in rows[1:]:
+        session = datetime.strptime(day, "%Y%m%d").date()
+        if not start <= session <= end:
+            continue
+        bar = Bar(session, *map(int, (opening, high, low, close, volume)))
+        if bar.volume == 0:
+            continue
+        if not 0 < bar.low <= min(bar.open, bar.close) <= max(bar.open, bar.close) <= bar.high:
+            raise ValueError(f"{session} OHLC 오류")
+        if bar.volume < 0:
+            raise ValueError(f"{session} 거래량 오류")
+        bars[session] = bar
+    return sorted(bars.values())
+
+
+def tick(price):
+    for ceiling, step in ((2000, 1), (5000, 5), (20000, 10),
+                          (50000, 50), (200000, 100), (500000, 500)):
+        if price < ceiling:
+            return step
+    return 1000
+
+
+def screen(stock, bars, session):
+    if not stock.tradable or len(bars) < 61 or bars[-1].day != session:
+        return None
+    close = bars[-1].close
+    sma20 = statistics.mean(bar.close for bar in bars[-20:])
+    sma60 = statistics.mean(bar.close for bar in bars[-60:])
+    momentum20 = close / bars[-21].close - 1
+    momentum60 = close / bars[-61].close - 1
+    turnover = int(statistics.median(bar.close * bar.volume for bar in bars[-20:]))
+    atr = statistics.mean(
+        max(bar.high - bar.low, abs(bar.high - previous.close), abs(bar.low - previous.close))
+        for previous, bar in zip(bars[-15:-1], bars[-14:])
+    )
+    volatility = atr / close
+    if not (close > sma20 > sma60 and momentum20 > 0 and momentum60 > 0
+            and turnover >= 2_000_000_000 and 0.005 <= volatility <= 0.07):
+        return None
+
+    # Buy only on a break above the most recent session high.
+    high = bars[-1].high
+    step = tick(high)
+    entry = (high // step + 1) * step
+    raw_stop = entry - 1.5 * atr
+    step = tick(raw_stop)
+    stop = math.floor(raw_stop / step) * step
+    raw_target = entry + 2 * (entry - stop)
+    step = tick(raw_target)
+    target = math.ceil(raw_target / step) * step
+    score = (0.6 * momentum20 + 0.4 * momentum60) / volatility
+    return Plan(stock, session, close, entry, stop, target, score, 100 * momentum20,
+                100 * momentum60, 100 * volatility, turnover, (target - entry) / (entry - stop))
+
+
+def save_csv(path, header, rows):
+    with path.open("w", newline="", encoding="utf-8-sig") as output:
+        writer = csv.writer(output)
+        writer.writerow(header)
+        writer.writerows(rows)
+
+
+def run(args):
+    end = datetime.now(ZoneInfo("Asia/Seoul")).date() - timedelta(days=1)
+    start = end - timedelta(days=119)
+    stocks = []
+    for market in ("KOSPI", "KOSDAQ"):
+        listed = sorted(listed_stocks(market))
+        stocks.extend(listed)
+        print(f"{market} {len(listed):,}종목", file=sys.stderr, flush=True)
+
+    data, failures = {}, []
+    with ThreadPoolExecutor(max_workers=args.workers) as pool:
+        requests = {pool.submit(history, stock, start, end): stock for stock in stocks}
+        for count, result in enumerate(as_completed(requests), 1):
+            stock = requests[result]
+            try:
+                data[stock] = result.result()
+            except (OSError, ValueError, SyntaxError, TypeError, IndexError) as error:
+                failures.append((stock, str(error)))
+            if count % 250 == 0 or count == len(stocks):
+                print(f"일봉 수집 {count:,}/{len(stocks):,} (실패 {len(failures):,})",
+                      file=sys.stderr, flush=True)
+
+    if args.bars_csv:
+        save_csv(args.bars_csv, (*Stock._fields, *Bar._fields),
+                 ((*stock, *bar) for stock in sorted(data) for bar in data[stock]))
+    for stock, error in failures[:10]:
+        print(f"수집 실패 {stock.code} {stock.name}: {error}", file=sys.stderr)
+    for market in ("KOSPI", "KOSDAQ"):
+        total = sum(stock.market == market for stock in stocks)
+        missing = sum(stock.market == market for stock, _ in failures)
+        if not total or missing / total > 0.05:
+            raise ValueError(f"{market} 일봉 수집 실패율이 5%를 초과했습니다")
+
+    sessions = Counter(bars[-1].day for bars in data.values() if bars)
+    if not sessions:
+        raise ValueError("수집된 유효 일봉이 없습니다")
+    session, count = sessions.most_common(1)[0]
+    if (end - session).days > 7 or count < 0.8 * len(stocks):
+        raise ValueError(f"최신 거래일을 충분히 확인할 수 없습니다 ({session}, {count}종목)")
+
+    plans = [plan for stock, bars in data.items() if (plan := screen(stock, bars, session))]
+    picks = sorted(plans, key=lambda plan: (-plan.score, plan.stock.code))[:5]
+    print(f"수집 기간 {start} ~ {end} | 기준 거래일 {session}")
+    print(f"수집 성공 {len(data):,}/{len(stocks):,} | 조건 충족 {len(plans):,} | 선정 {len(picks)}")
+    print("순위  시장  코드    종목명  종가  진입가  손절가  익절가  점수")
+    for rank, plan in enumerate(picks, 1):
+        print(f"{rank:>4}  {plan.stock.market}  {plan.stock.code}  {plan.stock.name}  "
+              f"{plan.close:,}  {plan.entry:,}  {plan.stop:,}  {plan.target:,}  {plan.score:.2f}")
+
+    if args.csv:
+        columns = tuple(field.name for field in fields(Plan) if field.name != "stock")
+        save_csv(args.csv, ("rank", *Stock._fields, *columns),
+                 ((rank, *plan.stock, *(getattr(plan, key) for key in columns))
+                  for rank, plan in enumerate(picks, 1)))
+
+
+def main():
+    parser = argparse.ArgumentParser(description="코스피·코스닥 모멘텀 전략 후보 분석")
+    parser.add_argument("--workers", type=int, choices=range(1, 33), default=12, metavar="1–32")
+    parser.add_argument("--csv", type=Path, help="후보와 선정 지표를 CSV에 저장")
+    parser.add_argument("--bars-csv", type=Path, help="수집 일봉을 CSV에 저장")
+    args = parser.parse_args()
+    if args.csv and args.bars_csv and args.csv.resolve() == args.bars_csv.resolve():
+        parser.error("후보 CSV와 일봉 CSV는 서로 다른 경로를 지정하세요.")
+    try:
+        run(args)
+    except (OSError, ValueError, KeyError) as error:
+        parser.exit(1, f"분석 실패: {error}\n")
+
+
+if __name__ == "__main__":
+    main()
