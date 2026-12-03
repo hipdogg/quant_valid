@@ -10,9 +10,10 @@ import sys
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from datetime import date, datetime, timedelta
 from html import escape
+from itertools import groupby
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import NamedTuple, Optional
@@ -22,6 +23,9 @@ from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
 from market_filter import MARKET_SMA, MARKETS, market_trends
+
+TREND_RANKING = "trend-efficiency"
+BASELINE_RANKING = "baseline"
 
 
 class Stock(NamedTuple):
@@ -54,6 +58,9 @@ class Plan:
     atr14_pct: float
     turnover20_krw: int
     reward_risk: float
+    trend_efficiency: Optional[float] = None
+    momentum_percentile: Optional[float] = None
+    efficiency_percentile: Optional[float] = None
 
 
 def fetch(url, **params):
@@ -176,6 +183,46 @@ def screen(stock, bars, session):
                 100 * momentum60, 100 * volatility, turnover, (target - entry) / (entry - stop))
 
 
+def percentiles(values):
+    """Assign 0–1 ranks with tied values receiving their average rank."""
+    ranked = sorted(values.items(), key=lambda item: item[1])
+    scores = {}
+    lower = 0
+    for _, group in groupby(ranked, key=lambda item: item[1]):
+        ties = list(group)
+        rank = (lower + (len(ties) - 1) / 2) / (len(ranked) - 1) if len(ranked) > 1 else 0.5
+        for code, _ in ties:
+            scores[code] = rank
+        lower += len(ties)
+    return scores
+
+
+def rank_by_trend_efficiency(plans, bars_by_stock):
+    momentum = {}
+    efficiency = {}
+    for plan in plans:
+        bars = bars_by_stock[plan.stock]
+        closes = [bar.close for bar in bars if bar.day <= plan.day][-21:]
+        if len(closes) != 21:
+            raise ValueError(f"{plan.stock.code}: 추세 효율 계산에 일봉 21개가 필요합니다.")
+        movement = sum(abs(current - previous) for previous, current in zip(closes, closes[1:]))
+        momentum[plan.stock.code] = 0.6 * plan.return20_pct + 0.4 * plan.return60_pct
+        efficiency[plan.stock.code] = (closes[-1] - closes[0]) / movement if movement else 0
+
+    momentum_ranks = percentiles(momentum)
+    efficiency_ranks = percentiles(efficiency)
+    return [
+        replace(
+            plan,
+            score=0.7 * momentum_ranks[plan.stock.code] + 0.3 * efficiency_ranks[plan.stock.code],
+            trend_efficiency=efficiency[plan.stock.code],
+            momentum_percentile=momentum_ranks[plan.stock.code],
+            efficiency_percentile=efficiency_ranks[plan.stock.code],
+        )
+        for plan in plans
+    ]
+
+
 def save_csv(path, header, rows):
     with path.open("w", newline="", encoding="utf-8-sig") as output:
         writer = csv.writer(output)
@@ -193,9 +240,10 @@ class Analysis:
     eligible: int
     picks: list[Plan]
     market_states: Optional[dict[str, Optional[bool]]] = None
+    ranking: str = BASELINE_RANKING
 
 
-def analyze(end, workers, bars_csv=None, market_filter=False):
+def analyze(end, workers, bars_csv=None, market_filter=False, ranking=BASELINE_RANKING):
     start = end - timedelta(days=119)
     stocks = []
     for market in ("KOSPI", "KOSDAQ"):
@@ -235,13 +283,15 @@ def analyze(end, workers, bars_csv=None, market_filter=False):
         raise ValueError(f"최신 거래일을 충분히 확인할 수 없습니다 ({session}, {count}종목)")
 
     plans = [plan for stock, bars in data.items() if (plan := screen(stock, bars, session))]
+    if ranking == TREND_RANKING:
+        plans = rank_by_trend_efficiency(plans, data)
     states = None
     if market_filter:
         dates = {bar.day for bars in data.values() for bar in bars if bar.day <= session}
         states = current_market_states(start, session, dates)
         plans = [plan for plan in plans if states[plan.stock.market] is True]
     picks = sorted(plans, key=lambda plan: (-plan.score, plan.stock.code))[:5]
-    return Analysis(start, end, session, len(stocks), len(data), len(plans), picks, states)
+    return Analysis(start, end, session, len(stocks), len(data), len(plans), picks, states, ranking)
 
 
 def current_market_states(start, session, observed_days):
@@ -260,6 +310,22 @@ def current_market_states(start, session, observed_days):
 
 
 def save_report(path, report, generated_at):
+    use_efficiency = report.ranking == TREND_RANKING
+    if use_efficiency:
+        ranking_label = "모멘텀 70% + 추세 효율 30%"
+        ranking_rule = """
+    <p>모멘텀 = 20거래일 수익률 × 0.6 + 60거래일 수익률 × 0.4</p>
+    <p>추세 효율 = 최근 20개 종가 변화 구간의 순상승폭 ÷ 일별 종가 변화 절댓값 합계</p>
+    <p>선정 점수 = 모멘텀 백분위 × 0.7 + 추세 효율 백분위 × 0.3.
+       백분위는 같은 날 기본 조건을 통과한 코스피·코스닥 후보를 합쳐 계산하며 0~1로 표시합니다.
+       선택형 시장 필터는 이 점수를 계산한 뒤 적용합니다.
+       이 보고서는 수집된 유효 일봉으로 계산하며, 과거 비교는 거래일 연속성을 확인한 일봉을 사용했습니다.</p>
+    <p>70:30은 비교 실험에서 정한 가정입니다. 이전에 확인한 3년 표본의 후반 267거래일에서
+       순수익률 −7.20%, 비용 스트레스 −18.35%였으며 새 기간의 수익성과 종목 선별력은 확인되지 않았습니다.</p>"""
+    else:
+        ranking_label = "기존 모멘텀 ÷ ATR"
+        ranking_rule = """
+    <p>선정 점수 = (20거래일 수익률 × 0.6 + 60거래일 수익률 × 0.4) ÷ (14일 ATR ÷ 종가)</p>"""
     market_note = ""
     if report.market_states is not None:
         labels = {True: "진입 허용", False: "진입 보류", None: "자료 부족"}
@@ -270,6 +336,11 @@ def save_report(path, report, generated_at):
     cards = []
     for rank, plan in enumerate(report.picks, 1):
         market = {"KOSPI": "코스피", "KOSDAQ": "코스닥"}[plan.stock.market]
+        factors = ""
+        if use_efficiency and plan.trend_efficiency is not None:
+            factors = (f'<p class="meta">추세 효율 {plan.trend_efficiency:.2f} · '
+                       f'모멘텀 백분위 {plan.momentum_percentile:.2f} · '
+                       f'추세 효율 백분위 {plan.efficiency_percentile:.2f}</p>')
         cards.append(f"""
         <article>
           <h2>{rank}. {escape(plan.stock.name)}</h2>
@@ -282,6 +353,7 @@ def save_report(path, report, generated_at):
           <p class="meta">선정 점수 {plan.score:.2f} · 계획 손익비 {plan.reward_risk:.2f} 대 1</p>
           <p class="meta">20거래일 수익률 {plan.return20_pct:+.1f}% ·
              60거래일 수익률 {plan.return60_pct:+.1f}% · ATR 비율 {plan.atr14_pct:.2f}%</p>
+          {factors}
         </article>""")
     content = "".join(cards) if cards else "<p>선정 조건을 충족한 종목이 없습니다.</p>"
     page = f"""<!doctype html>
@@ -321,6 +393,7 @@ details p {{ margin-top: .5rem; }}
     <p><strong>기준 거래일 <time datetime="{report.session}">{report.session}</time></strong></p>
     <p class="meta">생성 {generated_at:%Y-%m-%d %H:%M} KST ·
        수집 기간 {report.start} ~ {report.end}</p>
+    <p class="meta">순위 기준 {ranking_label}</p>
   </div>
 </header>
 <main class="wrap">
@@ -338,7 +411,7 @@ details p {{ margin-top: .5rem; }}
       <li>최근 20거래일 추정 거래대금 중앙값은 20억 원 이상,
           종가 대비 14일 평균 실제 변동폭(ATR)은 0.5~7%여야 합니다.</li>
     </ul>
-    <p>점수 = (20거래일 수익률 × 0.6 + 60거래일 수익률 × 0.4) ÷ (14일 ATR ÷ 종가)</p>
+    {ranking_rule}
     <p>조건을 충족한 종목을 점수순으로 최대 5개 선정합니다. 동점이면 종목코드 오름차순입니다.</p>
   </details>
   <footer class="meta">
@@ -364,8 +437,11 @@ details p {{ margin-top: .5rem; }}
 def run(args):
     seoul = ZoneInfo("Asia/Seoul")
     end = datetime.now(seoul).date() - timedelta(days=1)
-    report = analyze(end, args.workers, args.bars_csv, market_filter=args.market_filter)
-    variant = "-market-filter" if args.market_filter else ""
+    report = analyze(end, args.workers, args.bars_csv, market_filter=args.market_filter,
+                     ranking=args.ranking)
+    variant = "-baseline" if args.ranking == BASELINE_RANKING else ""
+    if args.market_filter:
+        variant += "-market-filter"
     report_path = args.report_dir / f"quant-report-{report.session}{variant}.html"
     save_report(report_path, report, datetime.now(seoul))
     picks = report.picks
@@ -381,8 +457,8 @@ def run(args):
 
     if args.csv:
         columns = tuple(field.name for field in fields(Plan) if field.name != "stock")
-        save_csv(args.csv, ("rank", *Stock._fields, *columns),
-                 ((rank, *plan.stock, *(getattr(plan, key) for key in columns))
+        save_csv(args.csv, ("rank", *Stock._fields, *columns, "ranking"),
+                 ((rank, *plan.stock, *(getattr(plan, key) for key in columns), report.ranking)
                   for rank, plan in enumerate(picks, 1)))
 
 
@@ -391,6 +467,8 @@ def main():
     parser.add_argument("--workers", type=int, choices=range(1, 33), default=12, metavar="1–32")
     parser.add_argument("--report-dir", type=Path, default=Path("reports"),
                         help="HTML 보고서 저장 폴더 (기본값: reports)")
+    parser.add_argument("--ranking", choices=(TREND_RANKING, BASELINE_RANKING), default=TREND_RANKING,
+                        help="후보 순위 방식 (기본값: trend-efficiency)")
     parser.add_argument("--market-filter", action="store_true",
                         help="신호일 소속 지수가 60거래일 평균 위에 있을 때만 후보 선정")
     parser.add_argument("--csv", type=Path, help="후보와 선정 지표를 CSV에 저장")
