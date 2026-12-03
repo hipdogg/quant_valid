@@ -1,0 +1,257 @@
+{
+  "settings": {
+    "start": "2023-12-02",
+    "end": "2026-12-01",
+    "initial_cash": 10000000,
+    "max_positions": 5,
+    "position_cap": 0.2,
+    "warmup_sessions": 61,
+    "development_fraction": 0.6,
+    "min_evaluation_sessions": 126,
+    "min_completed_trades": 30,
+    "fold_sessions": 63,
+    "price_discontinuity_threshold": 0.35,
+    "market_filter_sessions": 60,
+    "generated_at": "2026-12-03T09:14:32+09:00",
+    "configurations": [
+      {
+        "name": "A 기준",
+        "hold": 5,
+        "trailing": 0,
+        "risk": 0,
+        "costs": {
+          "buy_fee": 0.0005,
+          "sell_fee": 0.0005,
+          "tax": 0.002,
+          "slip": 0
+        },
+        "favorable_order": false,
+        "market_filter": false
+      },
+      {
+        "name": "B 10일",
+        "hold": 10,
+        "trailing": 0,
+        "risk": 0,
+        "costs": {
+          "buy_fee": 0.0005,
+          "sell_fee": 0.0005,
+          "tax": 0.002,
+          "slip": 0
+        },
+        "favorable_order": false,
+        "market_filter": false
+      },
+      {
+        "name": "C ATR 추적",
+        "hold": 5,
+        "trailing": 1.5,
+        "risk": 0,
+        "costs": {
+          "buy_fee": 0.0005,
+          "sell_fee": 0.0005,
+          "tax": 0.002,
+          "slip": 0
+        },
+        "favorable_order": false,
+        "market_filter": false
+      },
+      {
+        "name": "A 위험비중",
+        "hold": 5,
+        "trailing": 0,
+        "risk": 0.005,
+        "costs": {
+          "buy_fee": 0.0005,
+          "sell_fee": 0.0005,
+          "tax": 0.002,
+          "slip": 0
+        },
+        "favorable_order": false,
+        "market_filter": false
+      },
+      {
+        "name": "A 시장 필터",
+        "hold": 5,
+        "trailing": 0,
+        "risk": 0,
+        "costs": {
+          "buy_fee": 0.0005,
+          "sell_fee": 0.0005,
+          "tax": 0.002,
+          "slip": 0
+        },
+        "favorable_order": false,
+        "market_filter": true
+      },
+      {
+        "name": "A 기준 비용↑",
+        "hold": 5,
+        "trailing": 0,
+        "risk": 0,
+        "costs": {
+          "buy_fee": 0.001,
+          "sell_fee": 0.001,
+          "tax": 0.002,
+          "slip": 0.001
+        },
+        "favorable_order": false,
+        "market_filter": false
+      },
+      {
+        "name": "B 10일 비용↑",
+        "hold": 10,
+        "trailing": 0,
+        "risk": 0,
+        "costs": {
+          "buy_fee": 0.001,
+          "sell_fee": 0.001,
+          "tax": 0.002,
+          "slip": 0.001
+        },
+        "favorable_order": false,
+        "market_filter": false
+      },
+      {
+        "name": "C ATR 추적 비용↑",
+        "hold": 5,
+        "trailing": 1.5,
+        "risk": 0,
+        "costs": {
+          "buy_fee": 0.001,
+          "sell_fee": 0.001,
+          "tax": 0.002,
+          "slip": 0.001
+        },
+        "favorable_order": false,
+        "market_filter": false
+      },
+      {
+        "name": "A 위험비중 비용↑",
+        "hold": 5,
+        "trailing": 0,
+        "risk": 0.005,
+        "costs": {
+          "buy_fee": 0.001,
+          "sell_fee": 0.001,
+          "tax": 0.002,
+          "slip": 0.001
+        },
+        "favorable_order": false,
+        "market_filter": false
+      },
+      {
+        "name": "A 시장 필터 비용↑",
+        "hold": 5,
+        "trailing": 0,
+        "risk": 0,
+        "costs": {
+          "buy_fee": 0.001,
+          "sell_fee": 0.001,
+          "tax": 0.002,
+          "slip": 0.001
+        },
+        "favorable_order": false,
+        "market_filter": true
+      },
+      {
+        "name": "A 기준 순서 민감도",
+        "hold": 5,
+        "trailing": 0,
+        "risk": 0,
+        "costs": {
+          "buy_fee": 0.0005,
+          "sell_fee": 0.0005,
+          "tax": 0.002,
+          "slip": 0
+        },
+        "favorable_order": true,
+        "market_filter": false
+      },
+      {
+        "name": "B 10일 순서 민감도",
+        "hold": 10,
+        "trailing": 0,
+        "risk": 0,
+        "costs": {
+          "buy_fee": 0.0005,
+          "sell_fee": 0.0005,
+          "tax": 0.002,
+          "slip": 0
+        },
+        "favorable_order": true,
+        "market_filter": false
+      },
+      {
+        "name": "C ATR 추적 순서 민감도",
+        "hold": 5,
+        "trailing": 1.5,
+        "risk": 0,
+        "costs": {
+          "buy_fee": 0.0005,
+          "sell_fee": 0.0005,
+          "tax": 0.002,
+          "slip": 0
+        },
+        "favorable_order": true,
+        "market_filter": false
+      }
+    ]
+  },
+  "version": {
+    "git_head": "91765c3f449514fdaa6a4f042ebc6679b147d2f7",
+    "source_sha256": "a734d835e41df3596166d2af25270aaa64521dbeebb8ea541e70429f9949a955",
+    "python": "3.12.14"
+  },
+  "quality": {
+    "zero_volume_valid": 18204,
+    "missing_after_first": 0,
+    "zero_no_ohlc": 26548,
+    "invalid_rows": 81,
+    "suspect_discontinuities": 30,
+    "source": "https://api.finance.naver.com/siseJson.naver",
+    "requested_start": "2023-12-02",
+    "requested_end": "2026-12-01",
+    "listing_snapshot": "2026-12-03T08:57:42+09:00",
+    "listed": 2773,
+    "usable": 2773,
+    "duplicate_listings": 0,
+    "failed_symbols": [],
+    "excluded_symbols": [],
+    "index_day_counts": {
+      "KOSPI": 728,
+      "KOSDAQ": 728
+    },
+    "input_sha256": "244ec1857c76005c775d4241446652e33a1593874f5b9acd9688ef5c0a0e4507"
+  },
+  "folds": [
+    {
+      "window": "순차 1 평가",
+      "prior_start": "2024-03-06",
+      "prior_end": "2025-10-29",
+      "selected": "B 10일",
+      "selection_available": true
+    },
+    {
+      "window": "순차 2 평가",
+      "prior_start": "2024-03-06",
+      "prior_end": "2026-01-29",
+      "selected": "B 10일",
+      "selection_available": true
+    },
+    {
+      "window": "순차 3 평가",
+      "prior_start": "2024-03-06",
+      "prior_end": "2026-05-06",
+      "selected": "B 10일",
+      "selection_available": true
+    },
+    {
+      "window": "순차 4 평가",
+      "prior_start": "2024-03-06",
+      "prior_end": "2026-08-06",
+      "selected": "B 10일",
+      "selection_available": true
+    }
+  ]
+}
