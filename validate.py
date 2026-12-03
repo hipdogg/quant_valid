@@ -9,6 +9,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from market_filter import MARKET_SMA
 from validation_data import DISCONTINUITY, collect, read_dataset
 from validation_engine import CAP, INITIAL_CASH, SLOTS, Costs, Setup, WARMUP, Window, metrics, ranked_days, run_window
 
@@ -21,7 +22,7 @@ def version():
     digest = hashlib.sha256()
     directory = Path(__file__).resolve().parent
     for name in ("quant_valid.py", "validation_data.py", "validation_engine.py", "validation_report.py",
-                 "validate.py"):
+                 "validate.py", "market_filter.py"):
         digest.update((directory / name).read_bytes())
     try:
         revision = subprocess.check_output(
@@ -58,7 +59,8 @@ def run(args):
     exits = [a, replace(a, name="B 10일", hold=10),
              replace(a, name="C ATR 추적", trailing=args.trailing_atr)]
     risk = replace(a, name="A 위험비중", risk=args.risk)
-    comparisons = [*exits, risk]
+    market = replace(a, name="A 시장 필터", market_filter=True)
+    comparisons = [*exits, risk, market]
     all_setups = [
         *comparisons,
         *(replace(setup, name=setup.name + " 비용↑", costs=stress) for setup in comparisons),
@@ -94,6 +96,7 @@ def run(args):
         "development_fraction": 0.6, "min_evaluation_sessions": MIN_PRIOR_DAYS,
         "min_completed_trades": MIN_TRADES, "fold_sessions": FOLD_DAYS,
         "price_discontinuity_threshold": DISCONTINUITY,
+        "market_filter_sessions": MARKET_SMA,
         "generated_at": datetime.now(ZoneInfo("Asia/Seoul")).isoformat(timespec="seconds"),
         "configurations": [asdict(setup) for setup in all_setups],
     }

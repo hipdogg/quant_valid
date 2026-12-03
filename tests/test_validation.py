@@ -3,6 +3,7 @@ from collections import Counter
 from dataclasses import replace
 from datetime import date, timedelta
 
+from market_filter import MARKET_SMA, market_trends
 from quant_valid import Bar, Plan, Stock, screen
 from validation_data import Dataset, clean_stock
 from validation_engine import (
@@ -123,6 +124,44 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(trade["exit_day"], self.days[62])
         self.assertGreater(trade["exit_stop"], 1030)
         self.assertEqual(trade["exit"], 1030)
+
+    def test_market_filter_missing_day_resets_only_affected_market(self):
+        kospi = {day: 1000 + i for i, day in enumerate(self.days)}
+        kosdaq = {day: 1000 - i for i, day in enumerate(self.days)}
+        del kospi[self.days[MARKET_SMA]]
+        states = list(market_trends({"KOSPI": kospi, "KOSDAQ": kosdaq}, self.days))
+        self.assertEqual(states[MARKET_SMA - 1], {"KOSPI": True, "KOSDAQ": False})
+        self.assertEqual(states[MARKET_SMA], {"KOSPI": None, "KOSDAQ": False})
+        self.assertIsNone(states[MARKET_SMA + 1]["KOSPI"])
+
+    def test_market_filter_uses_signal_day_and_leaves_positions_open(self):
+        dataset = self.dataset({61: self.bar(61), 62: self.bar(62),
+                                63: self.bar(63, 1050, 1210, 1000, 1190)})
+        dataset.indices["KOSPI"] = {
+            day: 1000 + i if i <= 60 else 800 for i, day in enumerate(self.days)
+        }
+        ranks = [[] for _ in self.days]
+        ranks[60] = [self.plan]
+        result = run_window(dataset, self.days, ranks, Window("평가", 61, 64),
+                            replace(self.a, market_filter=True))
+        trade, = result.trades
+        self.assertEqual(trade["entry_day"], self.days[61])
+        self.assertEqual(trade["reason"], "익절")
+        self.assertEqual(trade["exit_day"], self.days[63])
+
+    def test_market_filter_pauses_entries_and_keeps_baseline(self):
+        dataset = self.dataset({61: self.bar(61)})
+        ranks = [[] for _ in self.days]
+        ranks[60] = [self.plan]
+        window = Window("평가", 61, 62)
+        alternate = replace(self.a, market_filter=True)
+        missing = run_window(dataset, self.days, ranks, window, alternate)
+        self.assertEqual(missing.orders["index_unavailable"], 1)
+        dataset.indices["KOSPI"] = {day: 1000 for day in self.days}
+        paused = run_window(dataset, self.days, ranks, window, alternate)
+        self.assertEqual(paused.orders["market_filter_paused"], 1)
+        self.assertEqual(paused.orders["filled"], 0)
+        self.assertEqual(run_window(dataset, self.days, ranks, window, self.a).orders["filled"], 1)
 
     def test_cleaning_retains_zero_intervals_and_quarantines(self):
         quality = Counter()

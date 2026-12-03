@@ -148,7 +148,8 @@ def report_page(dataset, sessions, scores, results, summary, folds, settings, ve
     development = windows.get("개발")
     oos = [row for row in summary if row["window"] == test.name]
     baseline = oos[0]
-    principal = oos[:4]
+    scenarios = ("비용↑", "순서 민감도")
+    principal = [row for row in oos if not row["strategy"].endswith(scenarios)]
     def comparison(rows):
         return table(("전략", "순수익률", "최대낙폭", "완료"),
                      ((row["strategy"], percent(row["net_return"], True),
@@ -220,6 +221,7 @@ def report_page(dataset, sessions, scores, results, summary, folds, settings, ve
     )
     setup_rows = (
         (cfg["name"], cfg["hold"], cfg["trailing"] or "고정 익절", percent(cfg["risk"]) if cfg["risk"] else "동일 금액",
+         "사용" if cfg["market_filter"] else "기본",
          " / ".join(percent(cfg["costs"][key]) for key in ("buy_fee", "sell_fee", "tax", "slip")))
         for cfg in settings["configurations"]
     )
@@ -255,11 +257,13 @@ th{{color:#43556d}}td:not(:first-child){{white-space:nowrap}}code{{overflow-wrap
 사용한 추적 배수는 {settings["configurations"][2]["trailing"]} ATR입니다.
 기본값 1.5 ATR은 기존 초기 손절과 같은 규모로 비교하기 위한 사전 가정입니다.
 A 위험비중은 청산을 유지하고 주문당 예정 손실을 계좌의 {percent(settings["configurations"][3]["risk"])} 이내로 제한합니다.</p>
+<p>A 시장 필터는 종목이 속한 시장 지수가 신호일 종가 기준 {settings["market_filter_sessions"]}거래일 평균 위에 있을 때만 신규 주문을 허용합니다.
+지수 자료가 부족하면 해당 시장 신규 주문을 보류합니다. 청산과 비중은 A와 같습니다. 이전에 확인한 표본에서 비교한 탐색 결과입니다.</p>
 {table(("변경", "A 대비 수익률 차이", "평균 투자 비중", "결과"), differences)}
 <p>A의 일평균 투자 비중 {percent(baseline["average_exposure"])}. 투자 비중은 종가 평가액 기준입니다.</p></section>
 <details><summary>개발 구간과 비용·체결 순서 민감도</summary>
 {comparison([row for row in summary if row["window"] == "개발" and "순서 민감도" not in row["strategy"]]) if development else "<p>개발 표본이 부족합니다.</p>"}
-<h2>미사용 구간 민감도</h2>{comparison(oos[4:])}
+<h2>미사용 구간 민감도</h2>{comparison([row for row in oos if row["strategy"].endswith(scenarios)])}
 <p>비용↑는 매수·매도 수수료 각각 +0.05%p, 슬리피지 양방향 각각 +0.10%p입니다. 기준값은 매수 0.05%, 매도 합계 0.25%입니다.
 순서 민감도는 불명확한 손절은 진입 전에 발생했고, 손절과 익절이 모두 가능하면 익절이 먼저였다고 가정한 별도 실행입니다.</p></details>
 <details><summary>지수 비교와 순차 검증</summary>
@@ -298,7 +302,7 @@ A 위험비중은 청산을 유지하고 주문당 예정 손실을 계좌의 {p
 종목당 한도 20%, 최대 5종목과 현금 한도를 적용합니다. 갭 손절은 예정 위험을 초과할 수 있습니다.</p>
 </details>
 <details><summary>실행 설정과 파일</summary>
-{table(("전략", "보유일", "추적 ATR", "위험 비율", "매수·매도 수수료 / 세금 / 슬리피지"), setup_rows)}
+{table(("전략", "보유일", "추적 ATR", "위험 비율", "시장 필터", "매수·매도 수수료 / 세금 / 슬리피지"), setup_rows)}
 {table(("항목", "값"), snapshots)}
 <p><a href="summary.csv">전략별 지표</a> · <a href="trades.csv">개별 거래</a> ·
 <a href="daily.csv">일별 계좌</a> · <a href="months.csv">월별 성과</a> ·

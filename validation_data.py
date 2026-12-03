@@ -15,9 +15,9 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from zoneinfo import ZoneInfo
 
+from market_filter import MARKETS
 from quant_valid import Bar, Stock, fetch, listed_stocks
 
-MARKETS = ("KOSPI", "KOSDAQ")
 SOURCE = "https://api.finance.naver.com/siseJson.naver"
 CODE = re.compile(r"[0-9][0-9A-Z]{5}")
 DISCONTINUITY = 0.35

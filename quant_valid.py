@@ -15,11 +15,13 @@ from datetime import date, datetime, timedelta
 from html import escape
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import NamedTuple
+from typing import NamedTuple, Optional
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
+
+from market_filter import MARKET_SMA, MARKETS, market_trends
 
 
 class Stock(NamedTuple):
@@ -190,9 +192,10 @@ class Analysis:
     received: int
     eligible: int
     picks: list[Plan]
+    market_states: Optional[dict[str, Optional[bool]]] = None
 
 
-def analyze(end, workers, bars_csv=None):
+def analyze(end, workers, bars_csv=None, market_filter=False):
     start = end - timedelta(days=119)
     stocks = []
     for market in ("KOSPI", "KOSDAQ"):
@@ -232,11 +235,38 @@ def analyze(end, workers, bars_csv=None):
         raise ValueError(f"최신 거래일을 충분히 확인할 수 없습니다 ({session}, {count}종목)")
 
     plans = [plan for stock, bars in data.items() if (plan := screen(stock, bars, session))]
+    states = None
+    if market_filter:
+        dates = {bar.day for bars in data.values() for bar in bars if bar.day <= session}
+        states = current_market_states(start, session, dates)
+        plans = [plan for plan in plans if states[plan.stock.market] is True]
     picks = sorted(plans, key=lambda plan: (-plan.score, plan.stock.code))[:5]
-    return Analysis(start, end, session, len(stocks), len(data), len(plans), picks)
+    return Analysis(start, end, session, len(stocks), len(data), len(plans), picks, states)
+
+
+def current_market_states(start, session, observed_days):
+    from validation_data import index_closes, source_rows
+
+    indices = {}
+    for market in MARKETS:
+        try:
+            indices[market] = index_closes(source_rows(market, start, session), start, session)
+        except (OSError, ValueError) as error:
+            print(f"{market} 지수 조회 실패: {error}", file=sys.stderr)
+    dates = {session, *observed_days}
+    for values in indices.values():
+        dates.update(values)
+    return list(market_trends(indices, sorted(dates)))[-1]
 
 
 def save_report(path, report, generated_at):
+    market_note = ""
+    if report.market_states is not None:
+        labels = {True: "진입 허용", False: "진입 보류", None: "자료 부족"}
+        states = " · ".join(f"{market} {labels[report.market_states[market]]}" for market in MARKETS)
+        market_note = (f'<p class="strategy">시장 필터 · {states}<br>'
+                       f'신호일 지수 종가가 {MARKET_SMA}거래일 평균을 웃도는 시장의 종목만 표시합니다. '
+                       '이 설정은 비교 검증용입니다.</p>')
     cards = []
     for rank, plan in enumerate(report.picks, 1):
         market = {"KOSPI": "코스피", "KOSDAQ": "코스닥"}[plan.stock.market]
@@ -296,6 +326,7 @@ details p {{ margin-top: .5rem; }}
 <main class="wrap">
   <p class="meta">코스피 · 코스닥 | 수집 성공 {report.received:,}/{report.total:,}종목 ·
      조건 충족 {report.eligible:,}종목 · 선정 {len(report.picks)}종목</p>
+  {market_note}
   <p class="strategy">진입가까지 상승해 해당 가격에 체결할 수 있을 때 매수를 검토합니다.
      진입 후 손절가 이하 또는 익절가 이상에 도달하면 청산을 검토합니다.</p>
   {content}
@@ -333,8 +364,9 @@ details p {{ margin-top: .5rem; }}
 def run(args):
     seoul = ZoneInfo("Asia/Seoul")
     end = datetime.now(seoul).date() - timedelta(days=1)
-    report = analyze(end, args.workers, args.bars_csv)
-    report_path = args.report_dir / f"quant-report-{report.session}.html"
+    report = analyze(end, args.workers, args.bars_csv, market_filter=args.market_filter)
+    variant = "-market-filter" if args.market_filter else ""
+    report_path = args.report_dir / f"quant-report-{report.session}{variant}.html"
     save_report(report_path, report, datetime.now(seoul))
     picks = report.picks
     print(f"수집 기간 {report.start} ~ {report.end} | 기준 거래일 {report.session}")
@@ -359,6 +391,8 @@ def main():
     parser.add_argument("--workers", type=int, choices=range(1, 33), default=12, metavar="1–32")
     parser.add_argument("--report-dir", type=Path, default=Path("reports"),
                         help="HTML 보고서 저장 폴더 (기본값: reports)")
+    parser.add_argument("--market-filter", action="store_true",
+                        help="신호일 소속 지수가 60거래일 평균 위에 있을 때만 후보 선정")
     parser.add_argument("--csv", type=Path, help="후보와 선정 지표를 CSV에 저장")
     parser.add_argument("--bars-csv", type=Path, help="수집 일봉을 CSV에 저장")
     args = parser.parse_args()

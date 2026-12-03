@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from statistics import mean
 from typing import NamedTuple
 
+from market_filter import market_trends
 from quant_valid import Plan, atr14, screen, tick
 
 INITIAL_CASH = 10_000_000
@@ -37,6 +38,7 @@ class Setup:
     risk: float = 0
     costs: Costs = field(default_factory=Costs)
     favorable_order: bool = False
+    market_filter: bool = False
 
 
 @dataclass
@@ -163,6 +165,7 @@ def run_window(dataset, sessions, ranks, window, setup):
     result = Result(window, setup)
     positions = {}
     equity = peak = INITIAL_CASH
+    trends = list(market_trends(dataset.indices, sessions)) if setup.market_filter else None
     for index in range(window.start, window.stop):
         day = sessions[index]
         today = dataset.quotes[day]
@@ -171,6 +174,17 @@ def run_window(dataset, sessions, ranks, window, setup):
 
         # Orders expire today. No reuse of same-day sale proceeds.
         orders = [plan for plan in ranks[index-1] if plan.stock.code not in positions]
+        if trends is not None and len(positions) < SLOTS:
+            # The condition is evaluated at the signal close, never on the fill day's close.
+            permitted = []
+            for plan in orders:
+                state = trends[index-1][plan.stock.market]
+                if state is True:
+                    permitted.append(plan)
+                else:
+                    reason = "index_unavailable" if state is None else "market_filter_paused"
+                    result.orders[reason] += 1
+            orders = permitted
         for plan in orders[:SLOTS - len(positions)]:
             result.orders["submitted"] += 1
             code = plan.stock.code
