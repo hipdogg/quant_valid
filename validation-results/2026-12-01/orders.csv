@@ -1,0 +1,195 @@
+﻿window,strategy,reason,count
+개발,A 기준,submitted,940
+개발,A 기준,filled,376
+개발,A 기준,not_reached,403
+개발,A 기준,gap_up,158
+개발,A 기준,ambiguous_bars,17
+개발,A 기준,no_tradable_bar,3
+개발,B 10일,submitted,716
+개발,B 10일,filled,291
+개발,B 10일,not_reached,307
+개발,B 10일,gap_up,117
+개발,B 10일,ambiguous_bars,14
+개발,B 10일,no_tradable_bar,1
+개발,C ATR 추적,submitted,1005
+개발,C ATR 추적,filled,395
+개발,C ATR 추적,not_reached,443
+개발,C ATR 추적,gap_up,163
+개발,C ATR 추적,ambiguous_bars,17
+개발,C ATR 추적,no_tradable_bar,2
+개발,C ATR 추적,insufficient_cash_or_budget,2
+개발,A 위험비중,submitted,981
+개발,A 위험비중,filled,361
+개발,A 위험비중,not_reached,420
+개발,A 위험비중,gap_up,162
+개발,A 위험비중,ambiguous_bars,17
+개발,A 위험비중,insufficient_cash_or_budget,35
+개발,A 위험비중,no_tradable_bar,3
+개발,A 기준 비용↑,submitted,945
+개발,A 기준 비용↑,filled,374
+개발,A 기준 비용↑,not_reached,403
+개발,A 기준 비용↑,gap_up,159
+개발,A 기준 비용↑,ambiguous_bars,17
+개발,A 기준 비용↑,no_tradable_bar,3
+개발,A 기준 비용↑,insufficient_cash_or_budget,6
+개발,B 10일 비용↑,submitted,716
+개발,B 10일 비용↑,filled,291
+개발,B 10일 비용↑,not_reached,307
+개발,B 10일 비용↑,gap_up,117
+개발,B 10일 비용↑,ambiguous_bars,14
+개발,B 10일 비용↑,no_tradable_bar,1
+개발,C ATR 추적 비용↑,submitted,1005
+개발,C ATR 추적 비용↑,filled,395
+개발,C ATR 추적 비용↑,not_reached,443
+개발,C ATR 추적 비용↑,gap_up,163
+개발,C ATR 추적 비용↑,ambiguous_bars,17
+개발,C ATR 추적 비용↑,no_tradable_bar,2
+개발,C ATR 추적 비용↑,insufficient_cash_or_budget,2
+개발,A 위험비중 비용↑,submitted,981
+개발,A 위험비중 비용↑,filled,361
+개발,A 위험비중 비용↑,not_reached,420
+개발,A 위험비중 비용↑,gap_up,162
+개발,A 위험비중 비용↑,ambiguous_bars,17
+개발,A 위험비중 비용↑,insufficient_cash_or_budget,35
+개발,A 위험비중 비용↑,no_tradable_bar,3
+개발,A 기준 순서 민감도,submitted,924
+개발,A 기준 순서 민감도,filled,367
+개발,A 기준 순서 민감도,not_reached,398
+개발,A 기준 순서 민감도,gap_up,156
+개발,A 기준 순서 민감도,ambiguous_bars,18
+개발,A 기준 순서 민감도,no_tradable_bar,3
+개발,B 10일 순서 민감도,submitted,696
+개발,B 10일 순서 민감도,filled,280
+개발,B 10일 순서 민감도,not_reached,298
+개발,B 10일 순서 민감도,gap_up,117
+개발,B 10일 순서 민감도,ambiguous_bars,14
+개발,B 10일 순서 민감도,no_tradable_bar,1
+개발,C ATR 추적 순서 민감도,submitted,986
+개발,C ATR 추적 순서 민감도,filled,390
+개발,C ATR 추적 순서 민감도,not_reached,435
+개발,C ATR 추적 순서 민감도,gap_up,159
+개발,C ATR 추적 순서 민감도,ambiguous_bars,16
+개발,C ATR 추적 순서 민감도,no_tradable_bar,2
+미사용 평가,A 기준,submitted,630
+미사용 평가,A 기준,filled,236
+미사용 평가,A 기준,not_reached,284
+미사용 평가,A 기준,gap_up,104
+미사용 평가,A 기준,ambiguous_bars,17
+미사용 평가,A 기준,no_tradable_bar,2
+미사용 평가,A 기준,insufficient_cash_or_budget,4
+미사용 평가,B 10일,submitted,486
+미사용 평가,B 10일,filled,177
+미사용 평가,B 10일,not_reached,221
+미사용 평가,B 10일,gap_up,80
+미사용 평가,B 10일,ambiguous_bars,12
+미사용 평가,B 10일,no_tradable_bar,2
+미사용 평가,B 10일,insufficient_cash_or_budget,6
+미사용 평가,C ATR 추적,submitted,664
+미사용 평가,C ATR 추적,filled,251
+미사용 평가,C ATR 추적,not_reached,298
+미사용 평가,C ATR 추적,gap_up,110
+미사용 평가,C ATR 추적,ambiguous_bars,16
+미사용 평가,C ATR 추적,no_tradable_bar,1
+미사용 평가,C ATR 추적,insufficient_cash_or_budget,4
+미사용 평가,A 위험비중,submitted,663
+미사용 평가,A 위험비중,filled,225
+미사용 평가,A 위험비중,not_reached,300
+미사용 평가,A 위험비중,insufficient_cash_or_budget,25
+미사용 평가,A 위험비중,gap_up,111
+미사용 평가,A 위험비중,ambiguous_bars,15
+미사용 평가,A 위험비중,no_tradable_bar,2
+미사용 평가,A 기준 비용↑,submitted,630
+미사용 평가,A 기준 비용↑,filled,234
+미사용 평가,A 기준 비용↑,not_reached,284
+미사용 평가,A 기준 비용↑,gap_up,104
+미사용 평가,A 기준 비용↑,ambiguous_bars,15
+미사용 평가,A 기준 비용↑,no_tradable_bar,2
+미사용 평가,A 기준 비용↑,insufficient_cash_or_budget,6
+미사용 평가,B 10일 비용↑,submitted,486
+미사용 평가,B 10일 비용↑,filled,177
+미사용 평가,B 10일 비용↑,not_reached,221
+미사용 평가,B 10일 비용↑,gap_up,80
+미사용 평가,B 10일 비용↑,ambiguous_bars,12
+미사용 평가,B 10일 비용↑,no_tradable_bar,2
+미사용 평가,B 10일 비용↑,insufficient_cash_or_budget,6
+미사용 평가,C ATR 추적 비용↑,submitted,664
+미사용 평가,C ATR 추적 비용↑,filled,249
+미사용 평가,C ATR 추적 비용↑,not_reached,298
+미사용 평가,C ATR 추적 비용↑,gap_up,110
+미사용 평가,C ATR 추적 비용↑,ambiguous_bars,14
+미사용 평가,C ATR 추적 비용↑,no_tradable_bar,1
+미사용 평가,C ATR 추적 비용↑,insufficient_cash_or_budget,6
+미사용 평가,A 위험비중 비용↑,submitted,663
+미사용 평가,A 위험비중 비용↑,filled,225
+미사용 평가,A 위험비중 비용↑,not_reached,299
+미사용 평가,A 위험비중 비용↑,insufficient_cash_or_budget,26
+미사용 평가,A 위험비중 비용↑,gap_up,111
+미사용 평가,A 위험비중 비용↑,ambiguous_bars,15
+미사용 평가,A 위험비중 비용↑,no_tradable_bar,2
+미사용 평가,A 기준 순서 민감도,submitted,620
+미사용 평가,A 기준 순서 민감도,filled,230
+미사용 평가,A 기준 순서 민감도,not_reached,281
+미사용 평가,A 기준 순서 민감도,gap_up,106
+미사용 평가,A 기준 순서 민감도,ambiguous_bars,17
+미사용 평가,A 기준 순서 민감도,no_tradable_bar,2
+미사용 평가,A 기준 순서 민감도,insufficient_cash_or_budget,1
+미사용 평가,B 10일 순서 민감도,submitted,474
+미사용 평가,B 10일 순서 민감도,filled,175
+미사용 평가,B 10일 순서 민감도,not_reached,213
+미사용 평가,B 10일 순서 민감도,gap_up,81
+미사용 평가,B 10일 순서 민감도,ambiguous_bars,13
+미사용 평가,B 10일 순서 민감도,no_tradable_bar,2
+미사용 평가,B 10일 순서 민감도,insufficient_cash_or_budget,3
+미사용 평가,C ATR 추적 순서 민감도,submitted,656
+미사용 평가,C ATR 추적 순서 민감도,filled,244
+미사용 평가,C ATR 추적 순서 민감도,not_reached,294
+미사용 평가,C ATR 추적 순서 민감도,gap_up,114
+미사용 평가,C ATR 추적 순서 민감도,ambiguous_bars,16
+미사용 평가,C ATR 추적 순서 민감도,no_tradable_bar,1
+미사용 평가,C ATR 추적 순서 민감도,insufficient_cash_or_budget,3
+순차 1 평가,B 10일,submitted,108
+순차 1 평가,B 10일,filled,45
+순차 1 평가,B 10일,not_reached,41
+순차 1 평가,B 10일,gap_up,21
+순차 1 평가,B 10일,ambiguous_bars,2
+순차 1 평가,B 10일,no_tradable_bar,1
+순차 1 평가,A 비교 기준,submitted,151
+순차 1 평가,A 비교 기준,filled,56
+순차 1 평가,A 비교 기준,not_reached,60
+순차 1 평가,A 비교 기준,gap_up,34
+순차 1 평가,A 비교 기준,ambiguous_bars,2
+순차 1 평가,A 비교 기준,no_tradable_bar,1
+순차 2 평가,B 10일,submitted,139
+순차 2 평가,B 10일,not_reached,56
+순차 2 평가,B 10일,filled,51
+순차 2 평가,B 10일,gap_up,31
+순차 2 평가,B 10일,ambiguous_bars,6
+순차 2 평가,B 10일,no_tradable_bar,1
+순차 2 평가,A 비교 기준,submitted,167
+순차 2 평가,A 비교 기준,not_reached,62
+순차 2 평가,A 비교 기준,filled,63
+순차 2 평가,A 비교 기준,gap_up,41
+순차 2 평가,A 비교 기준,ambiguous_bars,8
+순차 2 평가,A 비교 기준,no_tradable_bar,1
+순차 3 평가,B 10일,submitted,132
+순차 3 평가,B 10일,not_reached,67
+순차 3 평가,B 10일,gap_up,20
+순차 3 평가,B 10일,filled,42
+순차 3 평가,B 10일,ambiguous_bars,3
+순차 3 평가,B 10일,insufficient_cash_or_budget,3
+순차 3 평가,A 비교 기준,submitted,160
+순차 3 평가,A 비교 기준,not_reached,81
+순차 3 평가,A 비교 기준,gap_up,24
+순차 3 평가,A 비교 기준,filled,52
+순차 3 평가,A 비교 기준,ambiguous_bars,4
+순차 3 평가,A 비교 기준,insufficient_cash_or_budget,3
+순차 4 평가,B 10일,submitted,118
+순차 4 평가,B 10일,filled,48
+순차 4 평가,B 10일,not_reached,65
+순차 4 평가,B 10일,ambiguous_bars,2
+순차 4 평가,B 10일,gap_up,5
+순차 4 평가,A 비교 기준,submitted,160
+순차 4 평가,A 비교 기준,filled,69
+순차 4 평가,A 비교 기준,not_reached,83
+순차 4 평가,A 비교 기준,ambiguous_bars,2
+순차 4 평가,A 비교 기준,gap_up,8
