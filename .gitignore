@@ -227,3 +227,6 @@ __marimo__/
 
 # Generated reports
 /reports/
+
+# Frozen historical validation data
+/.validation-cache/

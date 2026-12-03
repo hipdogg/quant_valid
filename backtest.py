@@ -185,8 +185,6 @@ def simulate(stocks, quotes):
     sessions = sorted(quotes)
     if len(sessions) < 62:
         raise ValueError("지표 계산과 다음 거래일 체결에 최소 62거래일이 필요합니다.")
-    if (sessions[-1] - sessions[0]).days >= 120:
-        raise ValueError("입력 CSV는 최대 120일(달력 기준)이어야 합니다.")
     history = defaultdict(list)
     portfolios = {name: Portfolio() for name in STRATEGIES}
     for index, session in enumerate(sessions):
