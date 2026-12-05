@@ -1,0 +1,49 @@
+{
+  "input": {
+    "zero_volume_valid": 18204,
+    "missing_after_first": 0,
+    "zero_no_ohlc": 26548,
+    "invalid_rows": 81,
+    "suspect_discontinuities": 30,
+    "source": "https://api.finance.naver.com/siseJson.naver",
+    "requested_start": "2023-12-02",
+    "requested_end": "2026-12-01",
+    "listing_snapshot": "2026-12-03T08:57:42+09:00",
+    "listed": 2773,
+    "usable": 2773,
+    "duplicate_listings": 0,
+    "failed_symbols": [],
+    "excluded_symbols": [],
+    "index_day_counts": {
+      "KOSPI": 728,
+      "KOSDAQ": 728
+    },
+    "input_sha256": "244ec1857c76005c775d4241446652e33a1593874f5b9acd9688ef5c0a0e4507"
+  },
+  "version": {
+    "git_head": "57df3a6625c5e562259218e8ed8fbff9aec524c5",
+    "source_sha256": "7197cc7c5d423376046f761496921dfc7bc1d8373142e01b07c47d974fdf9279",
+    "python": "3.9.25",
+    "ablation_source_sha256": "04cc26bc232cd4a520e91704549c38776ad6ec7aecf1e8afa26fa4f3c16c6822"
+  },
+  "costs": {
+    "기본": {
+      "buy_fee": 0.0005,
+      "sell_fee": 0.0005,
+      "tax": 0.002,
+      "slip": 0
+    },
+    "스트레스": {
+      "buy_fee": 0.001,
+      "sell_fee": 0.001,
+      "tax": 0.002,
+      "slip": 0.001
+    }
+  },
+  "data_start": "2023-12-04",
+  "data_end": "2026-12-01",
+  "sessions": 728,
+  "development_fraction": 0.6,
+  "hold_sessions": 5,
+  "top_n": 5
+}
