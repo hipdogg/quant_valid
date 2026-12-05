@@ -1,0 +1,61 @@
+import unittest
+from dataclasses import replace
+from datetime import date, timedelta
+
+from ablation import individual_orders, order_statistics
+from quant_valid import Bar, Plan, Stock
+from validation_data import Dataset
+from validation_engine import Setup, Window
+
+
+class AblationTests(unittest.TestCase):
+    def setUp(self):
+        self.days = [date(2026, 12, 1) + timedelta(days=index) for index in range(6)]
+        stock = Stock("000001", "표본", "KOSPI", True)
+        self.plan = Plan(stock, self.days[0], 980, 1000, 900, 1200, 1,
+                         5, 10, 2, 3_000_000_000, 2)
+        self.ranks = [[self.plan], *([[]] * 5)]
+        self.window = Window("구간", 1, 6)
+        self.setup = Setup("기준")
+        self.dataset = Dataset({stock.code: stock}, {day: {} for day in self.days}, {}, {}, {})
+
+    def quote(self, index, opening=980, high=1090, low=950, close=1050, volume=100):
+        day = self.days[index]
+        self.dataset.quotes[day][self.plan.stock.code] = Bar(day, opening, high, low, close, volume)
+
+    def result(self, setup):
+        order, = individual_orders(self.dataset, self.days, self.ranks, self.window, setup)
+        return order
+
+    def test_removing_one_exit_does_not_change_entry(self):
+        self.quote(1, high=1230, low=850)
+        for index in range(2, 6):
+            self.quote(index, opening=1040, high=1090, low=1000)
+        for setup, expected_exit in (
+            (self.setup, 900),
+            (replace(self.setup, use_stop=False), 1200),
+            (replace(self.setup, use_target=False), 900),
+            (replace(self.setup, use_stop=False, use_target=False), 1050),
+        ):
+            order = self.result(setup)
+            self.assertEqual(order[:3], (self.days[0], self.plan.stock.code, "완료"))
+            expected = expected_exit * (1 - setup.costs.sell_rate) / (1000 * (1 + setup.costs.buy_rate)) - 1
+            self.assertAlmostEqual(order[3], expected)
+
+    def test_unresolved_is_not_counted_as_an_unfilled_order(self):
+        self.quote(1)
+        self.quote(5, volume=0)
+        unresolved = self.result(self.setup)
+        self.assertEqual(unresolved[2:], ("미해결", None))
+        stats = order_statistics([unresolved])
+        self.assertIsNone(stats["net_per_order"])
+        self.assertEqual(stats["diagnostic_fill_rate"], 1)
+        self.assertEqual(stats["diagnostic_unresolved"], 1)
+
+    def test_gap_orders_stay_unfilled_in_every_variant(self):
+        self.quote(1, opening=1010)
+        self.assertEqual(self.result(replace(self.setup, use_stop=False))[2:], ("미체결", 0))
+
+
+if __name__ == "__main__":
+    unittest.main()

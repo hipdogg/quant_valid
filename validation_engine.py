@@ -39,6 +39,8 @@ class Setup:
     costs: Costs = field(default_factory=Costs)
     favorable_order: bool = False
     market_filter: bool = False
+    use_stop: bool = True
+    use_target: bool = True
 
 
 @dataclass
@@ -101,18 +103,18 @@ def order_quantity(plan, equity, cash, setup):
 
 def exit_decision(position, bar, index, final, setup):
     """Return (price, reason, ambiguity). The bar's open precedes its extrema."""
-    stop = position.stop
-    target = None if setup.trailing else position.plan.target
+    stop = position.stop if setup.use_stop else None
+    target = position.plan.target if setup.use_target and not setup.trailing else None
     entered_today = position.entered == index
     if not entered_today:
-        if bar.open <= stop:
+        if stop is not None and bar.open <= stop:
             return bar.open, "갭 손절" if bar.open < stop else "손절", False
         if target is not None and bar.open >= target:
             return target, "익절", False
         if index - position.entered >= setup.hold:
             return bar.open, "거래 재개·기간 청산", False
 
-    stop_hit = bar.low <= stop
+    stop_hit = stop is not None and bar.low <= stop
     target_hit = target is not None and bar.high >= target
     entry_time_unknown = entered_today and bar.open < position.plan.entry
     ambiguous = stop_hit and (target_hit or (entry_time_unknown and bar.close > stop))
@@ -151,8 +153,9 @@ def record_trade(position, bar, index, price, reason, sessions, setup):
         "code": plan.stock.code, "name": plan.stock.name, "score": round(plan.score, 8),
         "signal_day": plan.day, "entry_day": sessions[position.entered], "exit_day": bar.day,
         "entry": plan.entry, "exit": price, "shares": position.shares,
-        "initial_stop": plan.stop, "exit_stop": position.stop,
-        "target": None if setup.trailing else plan.target, "trailing_atr": setup.trailing or None,
+        "initial_stop": plan.stop, "exit_stop": position.stop if setup.use_stop else None,
+        "target": plan.target if setup.use_target and not setup.trailing else None,
+        "trailing_atr": setup.trailing or None,
         "buy_fee": round(buy_fee, 6), "sell_fee": round(sell_fee, 6),
         "sell_tax": round(tax, 6), "slippage": round(slip, 6),
         "net_pnl": pnl, "net_return": pnl / position.paid,
@@ -222,7 +225,7 @@ def run_window(dataset, sessions, ranks, window, setup):
                 result.cash += position.shares * price * (1 - setup.costs.sell_rate)
                 result.trades.append(record_trade(position, bar, index, price, reason, sessions, setup))
                 del positions[code]
-            elif setup.trailing:
+            elif setup.trailing and setup.use_stop:
                 # The new stop is only available after today's close.
                 trailing_stop(position, dataset, sessions, index, bar, setup.trailing)
 
