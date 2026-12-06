@@ -12,7 +12,8 @@ from statistics import mean
 from tempfile import mkdtemp
 from zoneinfo import ZoneInfo
 
-from quant_valid import rank_by_trend_efficiency
+from quant_valid import (MAX_HOLD_SESSIONS, RECOMMENDATION_COUNT, rank_by_recent_strength,
+                         rank_by_trend_efficiency)
 from validate import version
 from validation_data import collect, read_dataset
 from validation_engine import (
@@ -27,26 +28,35 @@ NO_TARGET = "익절 제외"
 TIME_ONLY = "손절·익절 제외"
 CONTROL = "현재 점수 6~10위"
 COSTS = {"기본": Costs(), "스트레스": Costs(.001, .001, .002, .001)}
+WIDE_TREND = "중기 순위 10후보"
+WIDE_RECENT = "5일 가중 순위 10후보"
 
 
-def select_cohorts(dataset, sessions):
-    cohorts = {name: [] for name in (BASE, NO_MOMENTUM, NO_EFFICIENCY, CONTROL)}
+def select_cohorts(dataset, sessions, recent_ten_day=False):
+    names = (BASE, WIDE_TREND, WIDE_RECENT) if recent_ten_day else (BASE, NO_MOMENTUM, NO_EFFICIENCY, CONTROL)
+    cohorts = {name: [] for name in names}
     for index, plans in enumerate(ranked_days(dataset, sessions)):
         dates = sessions[index - 20:index + 1] if plans else ()
         bars = {plan.stock: [dataset.quotes[day][plan.stock.code] for day in dates] for plan in plans}
         scored = rank_by_trend_efficiency(plans, bars)
         ordered = sorted(scored, key=lambda plan: (-plan.score, plan.stock.code))
         cohorts[BASE].append(ordered[:5])
+        if recent_ten_day:
+            recent = sorted(rank_by_recent_strength(scored), key=lambda plan: (-plan.score, plan.stock.code))
+            cohorts[WIDE_TREND].append(ordered[:RECOMMENDATION_COUNT])
+            cohorts[WIDE_RECENT].append(recent[:RECOMMENDATION_COUNT])
+            continue
         cohorts[CONTROL].append(ordered[5:10])
         for name, field in ((NO_MOMENTUM, "efficiency_percentile"), (NO_EFFICIENCY, "momentum_percentile")):
             cohorts[name].append(sorted(scored, key=lambda plan: (-getattr(plan, field), plan.stock.code))[:5])
     return cohorts
 
 
-def individual_orders(dataset, sessions, ranks, window, setup):
+def individual_orders(dataset, sessions, ranks, window, setup, minimum_horizon=0):
     """One normalized order per candidate. Keep unresolved orders explicitly missing."""
     orders = []
-    for entry in range(window.start, window.stop - setup.hold + 1):
+    horizon = max(setup.hold, minimum_horizon)
+    for entry in range(window.start, window.stop - horizon + 1):
         for plan in ranks[entry - 1]:
             code = plan.stock.code
             bar = dataset.quotes[sessions[entry]].get(code)
@@ -112,7 +122,7 @@ def paired_month_range(base, altered):
     return delta, draws[75], draws[2924], count
 
 
-def compare(dataset, sessions, cohorts, windows):
+def compare(dataset, sessions, cohorts, windows, recent_ten_day=False):
     for window in windows:
         for cost_name, costs in COSTS.items():
             base = Setup(BASE, costs=costs)
@@ -124,11 +134,21 @@ def compare(dataset, sessions, cohorts, windows):
                 (replace(base, name=TIME_ONLY, use_stop=False, use_target=False), BASE),
                 (replace(base, name=CONTROL), CONTROL),
             ]
+            minimum_horizon = 0
+            if recent_ten_day:
+                minimum_horizon = MAX_HOLD_SESSIONS
+                variants = [
+                    (replace(base, name="중기 순위 · 5후보·5일"), BASE),
+                    (replace(base, name="중기 순위 · 5후보·10일", hold=MAX_HOLD_SESSIONS), BASE),
+                    (replace(base, name=f"{WIDE_TREND}·10일", hold=MAX_HOLD_SESSIONS), WIDE_TREND),
+                    (replace(base, name=f"{WIDE_RECENT}·5일"), WIDE_RECENT),
+                    (replace(base, name=f"{WIDE_RECENT}·10일", hold=MAX_HOLD_SESSIONS), WIDE_RECENT),
+                ]
             reference = None
             for setup, key in variants:
                 ranks = cohorts[key]
                 aggregate = metrics(run_window(dataset, sessions, ranks, window, setup))
-                orders = individual_orders(dataset, sessions, ranks, window, setup)
+                orders = individual_orders(dataset, sessions, ranks, window, setup, minimum_horizon)
                 by_day = daily_order_means(orders)
                 if reference is None:
                     reference = by_day
@@ -148,6 +168,8 @@ def main():
     parser.add_argument("--output", type=Path, default=Path("reports/ablation"))
     parser.add_argument("--workers", type=int, choices=range(1, 33), default=12)
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--recent-ten-day", action="store_true",
+                        help="5일 가중 순위, 후보 10개, 최대 10거래일을 따로 비교")
     args = parser.parse_args()
     if not args.start <= args.end < datetime.now(ZoneInfo("Asia/Seoul")).date():
         parser.error("종료일은 한국시간 기준 어제까지 지정할 수 있습니다.")
@@ -159,11 +181,12 @@ def main():
         dataset = read_dataset(folder, args.start, args.end)
         sessions = sorted(dataset.quotes)
         split = WARMUP + int((len(sessions) - WARMUP) * .6)
-        if min(split - WARMUP, len(sessions) - split) < 5:
-            raise ValueError("준비 기간 이후 각 구간에 최소 5거래일이 필요합니다.")
-        cohorts = select_cohorts(dataset, sessions)
+        horizon = MAX_HOLD_SESSIONS if args.recent_ten_day else Setup(BASE).hold
+        if min(split - WARMUP, len(sessions) - split) < horizon:
+            raise ValueError(f"준비 기간 이후 각 구간에 최소 {horizon}거래일이 필요합니다.")
+        cohorts = select_cohorts(dataset, sessions, args.recent_ten_day)
         windows = (Window("개발", WARMUP, split), Window("후반", split, len(sessions)))
-        rows = list(compare(dataset, sessions, cohorts, windows))
+        rows = list(compare(dataset, sessions, cohorts, windows, args.recent_ten_day))
         args.output.mkdir(parents=True, exist_ok=True)
         output = Path(mkdtemp(prefix=f"{args.end}-", dir=args.output))
         with (output / "summary.csv").open("w", encoding="utf-8-sig", newline="") as file:
@@ -175,7 +198,9 @@ def main():
         metadata = {
             "input": dataset.quality, "version": check, "costs": {key: asdict(x) for key, x in COSTS.items()},
             "data_start": sessions[0], "data_end": sessions[-1], "sessions": len(sessions),
-            "development_fraction": .6, "hold_sessions": Setup(BASE).hold, "top_n": 5,
+            "development_fraction": .6, "hold_sessions": horizon,
+            "top_n": RECOMMENDATION_COUNT if args.recent_ten_day else 5,
+            "experiment": "recent-ten-day" if args.recent_ten_day else "ablation",
         }
         (output / "run.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2, default=str),
                                          encoding="utf-8")

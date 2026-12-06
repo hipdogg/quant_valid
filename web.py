@@ -10,7 +10,7 @@ from threading import Event, Lock, Thread
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from quant_valid import analyze
+from quant_valid import RECENT_RANKING, analyze
 
 SEOUL = ZoneInfo("Asia/Seoul")
 PAGE = Path(__file__).with_name("dashboard.html")
@@ -70,7 +70,8 @@ class Dashboard:
         while not self.stop.is_set():
             end = latest_cutoff(datetime.now(SEOUL))
             with self.lock:
-                self.refreshing = not self.report or self.report.get("end") != end.isoformat()
+                self.refreshing = (not self.report or self.report.get("end") != end.isoformat()
+                                   or self.report.get("ranking") != RECENT_RANKING)
             if not self.refreshing:
                 self.stop.wait(30)
                 continue

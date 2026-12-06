@@ -35,6 +35,13 @@ class DailyRankingTests(unittest.TestCase):
         self.assertLess(second.trend_efficiency, first.trend_efficiency)
         self.assertEqual((first.entry, first.stop, first.target), (121, 106, 151))
         self.assertEqual(self.plan.score, 3.0)
+        self.assertAlmostEqual(first.return5_pct, (120 / 115 - 1) * 100)
+
+        recent_first, recent_second = q.rank_by_recent_strength([first, second])
+        self.assertEqual(recent_first.return5_percentile, 1)
+        self.assertEqual(recent_second.return5_percentile, 0)
+        self.assertAlmostEqual(recent_first.score, .8 * .3 + .2)
+        self.assertAlmostEqual(recent_second.score, .8 * .7)
 
     def test_percentiles_with_ties_and_single_stock(self):
         self.assertEqual(q.percentiles({"a": 1, "b": 1, "c": 5}), {"a": .25, "b": .25, "c": 1})
@@ -46,26 +53,50 @@ class DailyRankingTests(unittest.TestCase):
         scored, = q.rank_by_trend_efficiency([self.plan], {self.stock: rising})
         baseline = q.Analysis(self.day, self.day, self.day, 1, 1, 1, [self.plan])
         trend = replace(baseline, picks=[scored], ranking=q.TREND_RANKING)
-        with TemporaryDirectory() as directory, patch.object(q, "analyze", side_effect=[trend, baseline]) as analyze:
+        recent = replace(baseline, picks=q.rank_by_recent_strength([scored]), ranking=q.RECENT_RANKING)
+        with TemporaryDirectory() as directory, patch.object(
+            q, "analyze", side_effect=[recent, baseline, trend]
+        ) as analyze:
             output = Path(directory)
             csv_path = output / "picks.csv"
             with patch("sys.argv", ["quant_valid.py", "--report-dir", directory, "--csv", str(csv_path)]):
                 q.main()
             with patch("sys.argv", ["quant_valid.py", "--report-dir", directory, "--ranking", "baseline"]):
                 q.main()
+            with patch("sys.argv", ["quant_valid.py", "--report-dir", directory, "--ranking", "trend-efficiency"]):
+                q.main()
             self.assertEqual([call.kwargs["ranking"] for call in analyze.call_args_list],
-                             [q.TREND_RANKING, q.BASELINE_RANKING])
+                             [q.RECENT_RANKING, q.BASELINE_RANKING, q.TREND_RANKING])
             primary = (output / f"quant-report-{self.day}.html").read_text()
             legacy = (output / f"quant-report-{self.day}-baseline.html").read_text()
-            self.assertIn("모멘텀 70% + 추세 효율 30%", primary)
+            legacy_trend = (output / f"quant-report-{self.day}-trend-efficiency.html").read_text()
+            self.assertIn("중기 점수 80% + 5일 수익률 백분위 20%", primary)
             self.assertIn("추세 효율 백분위", primary)
+            self.assertIn("10거래일째 종가", primary)
+            self.assertIn("최대 10개", primary)
+            self.assertIn("모멘텀 70% + 추세 효율 30%", legacy_trend)
             self.assertIn("기존 모멘텀 ÷ ATR", legacy)
             self.assertIn("121원", primary)
             with csv_path.open(encoding="utf-8-sig", newline="") as source:
                 row, = csv.DictReader(source)
-                self.assertEqual(row["ranking"], q.TREND_RANKING)
+                self.assertEqual(row["ranking"], q.RECENT_RANKING)
                 self.assertEqual(float(row["trend_efficiency"]), 1)
+                self.assertEqual(float(row["return5_percentile"]), .5)
                 self.assertEqual(float(row["score"]), .5)
+
+    def test_analysis_returns_at_most_ten_ranked_candidates(self):
+        stocks = [self.stock._replace(code=f"{i:06d}", market=q.MARKETS[i % 2])
+                  for i in range(1, 13)]
+        bars = self.bars(list(range(100, 161)))
+        with patch.object(q, "listed_stocks", side_effect=lambda market: [s for s in stocks if s.market == market]), \
+             patch.object(q, "history", return_value=bars), \
+             patch.object(q, "screen", side_effect=lambda stock, *_: replace(
+                 self.plan, stock=stock, return20_pct=int(stock.code))):
+            report = q.analyze(self.day, workers=2)
+        self.assertEqual(report.ranking, q.RECENT_RANKING)
+        self.assertEqual(report.eligible, 12)
+        self.assertEqual(len(report.picks), 10)
+        self.assertEqual([p.stock.code for p in report.picks], [f"{i:06d}" for i in range(12, 2, -1)])
 
 
 if __name__ == "__main__":

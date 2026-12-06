@@ -56,6 +56,24 @@ class AblationTests(unittest.TestCase):
         self.quote(1, opening=1010)
         self.assertEqual(self.result(replace(self.setup, use_stop=False))[2:], ("미체결", 0))
 
+    def test_ten_day_limit_and_common_signal_window(self):
+        for i in range(6, 11):
+            day = self.days[0] + timedelta(days=i)
+            self.days.append(day)
+            self.dataset.quotes[day] = {}
+            self.ranks.append([])
+        for i in range(1, 11):
+            self.quote(i, close=1040 + i)
+        window = Window("구간", 1, 11)
+        extended = replace(self.setup, hold=10)
+        ten_day, = individual_orders(self.dataset, self.days, self.ranks, window, extended)
+        five_day, = individual_orders(self.dataset, self.days, self.ranks, window,
+                                      self.setup, minimum_horizon=10)
+        self.assertAlmostEqual(ten_day[3], 1050 * (1 - extended.costs.sell_rate) / 1000.5 - 1)
+        self.assertAlmostEqual(five_day[3], 1045 * (1 - extended.costs.sell_rate) / 1000.5 - 1)
+        self.assertEqual(individual_orders(self.dataset, self.days, self.ranks, self.window,
+                                           self.setup, minimum_horizon=10), [])
+
 
 if __name__ == "__main__":
     unittest.main()
