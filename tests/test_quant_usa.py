@@ -6,7 +6,7 @@ from email.message import Message
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 
 import quant_usa as usa
 from quant_valid import Analysis, Bar, RECENT_RANKING, Stock, save_report, trade_levels
@@ -89,6 +89,45 @@ class QuantUsaTests(unittest.TestCase):
             self.assertEqual(bars[day].volume, 3_977_537)
             self.assertIn("/quote/BRK.B/historical", fetch.call_args.args[0])
             self.assertTrue(list((cache/"nasdaq").glob("*.json.gz")))
+
+    def test_urlopen_timeout_reports_host_after_a_single_retry(self):
+        timeout = URLError(TimeoutError("timed out"))
+        with patch.object(usa, "urlopen", side_effect=timeout) as request, \
+             patch.object(usa.time, "sleep") as delay:
+            with self.assertRaisesRegex(usa.SourceUnavailable, r"query1.finance.yahoo.com.*응답 시간 초과"):
+                usa.fetch("https://query1.finance.yahoo.com/test")
+        self.assertEqual(request.call_count, 2)
+        self.assertTrue(all(call.kwargs["timeout"] == 20 for call in request.call_args_list))
+        delay.assert_called_once_with(1)
+
+    def test_unavailable_calendar_can_switch_providers(self):
+        day = date(2026, 12, 4)
+        result = (object(), 0, 0)
+        with TemporaryDirectory() as directory, \
+             patch.object(usa, "load_universe", return_value=([], "2026-12-06")), \
+             patch.object(usa, "analyze_source", side_effect=[
+                 usa.SourceUnavailable("Yahoo Finance SPY 일봉에서 최신 미국 거래일 확인 부족"),
+                 result,
+             ]) as collect:
+            self.assertEqual(usa.analyze(day, 100, 6, None, Path(directory)),
+                             (*result, "nasdaq", "2026-12-06"))
+            self.assertEqual([call.args[-1] for call in collect.call_args_list], ["yahoo", "nasdaq"])
+
+    def test_universe_timeout_can_use_bundled_list(self):
+        timeout = usa.SourceUnavailable("www.nasdaqtrader.com 응답 시간 초과")
+        with TemporaryDirectory() as directory, patch.object(usa, "fetch", side_effect=timeout):
+            stocks, _ = usa.load_universe(Path(directory), date(2026, 12, 4), 1)
+        self.assertEqual([stock.market for stock in stocks], ["NASDAQ", "NYSE"])
+
+    def test_excessive_quote_failures_make_provider_unavailable(self):
+        dates = [date(2026, 9, 1) + timedelta(days=i) for i in range(61)]
+        stocks = [Stock("AAPL", "Apple", "NASDAQ", True), Stock("IBM", "IBM", "NYSE", True)]
+        timeout = usa.SourceUnavailable("query1.finance.yahoo.com 응답 시간 초과")
+        with TemporaryDirectory() as directory, \
+             patch.object(usa, "completed_sessions", return_value=dates), \
+             patch.object(usa, "history", side_effect=timeout):
+            with self.assertRaisesRegex(usa.SourceUnavailable, r"일봉 수집 실패율 5% 초과.*응답 시간 초과"):
+                usa.analyze_source(dates[-1], stocks, 1, None, Path(directory), "yahoo")
 
     def test_cent_order_levels(self):
         self.assertEqual(trade_levels(1_011_599, 10_000, usa.usd_tick),

@@ -7,6 +7,7 @@ import json
 import re
 import sys
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import fields
 from datetime import datetime, time as midnight_time, timedelta
@@ -50,7 +51,11 @@ HEADERS = {
 }
 
 
-class SourceLimited(OSError):
+class SourceUnavailable(OSError):
+    """A network or coverage failure that another provider may recover from."""
+
+
+class SourceLimited(SourceUnavailable):
     def __init__(self, host, code, retry_after=None):
         message = f"{host} 요청 제한 (HTTP {code})"
         if retry_after:
@@ -81,23 +86,27 @@ class Pacer:
 def fetch(url, *, pacer=None, **params):
     address = f"{url}?{urlencode(params)}" if params else url
     request = Request(address, headers=HEADERS)
-    for attempt in range(3):
+    host = urlsplit(url).hostname
+    for attempt in range(2):
         if pacer is not None:
             pacer.wait()
         try:
-            with urlopen(request, timeout=12) as response:
+            with urlopen(request, timeout=20) as response:
                 return response.read().decode("utf-8-sig")
         except OSError as error:
             if isinstance(error, HTTPError) and error.code in (403, 429):
-                limited = SourceLimited(urlsplit(url).hostname, error.code,
+                limited = SourceLimited(host, error.code,
                                         error.headers.get("Retry-After") if error.headers else None)
                 if pacer is not None:
                     pacer.block(limited)
                 raise limited from error
-            if attempt == 2 or (isinstance(error, HTTPError)
-                                and error.code < 500 and error.code != 408):
+            if isinstance(error, HTTPError) and error.code < 500 and error.code != 408:
                 raise
-            time.sleep(2 ** attempt)
+            if attempt == 1:
+                reason = getattr(error, "reason", error)
+                description = "응답 시간 초과" if isinstance(reason, TimeoutError) else f"연결 또는 응답 실패 ({reason})"
+                raise SourceUnavailable(f"{host} {description}") from error
+            time.sleep(1)
 
 
 def parse_nasdaq(raw, path):
@@ -187,7 +196,7 @@ def load_universe(cache_dir, end, per_exchange):
             pass
     try:
         stocks = take_universe(official_stocks(fetch(DIRECTORY)), per_exchange)
-    except SourceLimited as error:
+    except SourceUnavailable as error:
         for path in sorted(cache_dir.glob("universe-*.json.gz"), reverse=True):
             try:
                 with gzip.open(path, "rt", encoding="utf-8") as source:
@@ -305,7 +314,7 @@ def completed_sessions(start, end, cache_dir, source, pacer):
     bars = history("SPY", start, end, cache_dir, expected_type="ETF", source=source, pacer=pacer)
     dates = sorted(day for day, bar in bars.items() if bar.volume > 0)
     if len(dates) < 61 or (end - dates[-1]).days > 7:
-        raise ValueError("SPY 일봉에서 최근 미국 거래일을 충분히 확인할 수 없습니다.")
+        raise SourceUnavailable(f"{SOURCE_NAMES[source]} SPY 일봉에서 최신 미국 거래일 확인 부족")
     return dates
 
 
@@ -357,34 +366,44 @@ def analyze_source(end, stocks, workers, bars_csv, cache_dir, source):
     start = dates[-1] - timedelta(days=119)
     dates = [day for day in dates if day >= start]
 
-    data, failures = {}, {}
+    data, failures = {}, Counter()
+    per_exchange = len(stocks) // len(MARKETS)
     with ThreadPoolExecutor(max_workers=workers) as pool:
         jobs = {pool.submit(history, stock.code, start, dates[-1], cache_dir,
                             source=source, pacer=pacer): stock for stock in stocks}
-        for count, job in enumerate(as_completed(jobs), 1):
-            stock = jobs[job]
-            try:
-                data[stock] = job.result()
-            except SourceLimited:
-                # Pending work is cancelled, and already-started workers check the same pacer.
-                for pending in jobs:
-                    pending.cancel()
-                raise
-            except (OSError, ValueError, TypeError, KeyError, InvalidOperation, OverflowError) as error:
-                failures[stock] = str(error)
-            if count % 100 == 0 or count == len(jobs):
-                print(f"{SOURCE_NAMES[source]} 일봉 {count:,}/{len(jobs):,} · 수집 실패 {len(failures):,}",
-                      file=sys.stderr, flush=True)
+        try:
+            for count, job in enumerate(as_completed(jobs), 1):
+                stock = jobs[job]
+                try:
+                    data[stock] = job.result()
+                except SourceLimited:
+                    raise
+                except (OSError, ValueError, TypeError, KeyError, InvalidOperation, OverflowError) as error:
+                    failures[stock.market] += 1
+                    if sum(failures.values()) <= 10:
+                        print(f"{stock.code}: {error}", file=sys.stderr)
+                    if failures[stock.market] / per_exchange > .05:
+                        raise SourceUnavailable(
+                            f"{SOURCE_NAMES[source]} {stock.market} 일봉 수집 실패율 5% 초과"
+                            f" ({failures[stock.market]}/{per_exchange}) · {error}"
+                        ) from error
+                if count % 100 == 0 or count == len(jobs):
+                    print(f"{SOURCE_NAMES[source]} 일봉 {count:,}/{len(jobs):,} · "
+                          f"수집 실패 {sum(failures.values()):,}", file=sys.stderr, flush=True)
+        except SourceUnavailable as error:
+            pacer.block(error)
+            for pending in jobs:
+                pending.cancel()
+            raise
 
-    for stock, error in sorted(failures.items())[:10]:
-        print(f"{stock.code}: {error}", file=sys.stderr)
-    per_exchange = len(stocks) // len(MARKETS)
     for market in MARKETS.values():
-        failed = sum(stock.market == market for stock in failures)
         current = sum(stock.market == market and dates[-1] in bars and bars[dates[-1]].volume > 0
                       for stock, bars in data.items())
-        if failed / per_exchange > .05 or current / per_exchange < .8:
-            raise ValueError(f"{market} 기준 거래일 확인 부족 ({current}/{per_exchange}, 수집 실패 {failed})")
+        if current / per_exchange < .8:
+            raise SourceUnavailable(
+                f"{SOURCE_NAMES[source]} {market} 기준 거래일 확인 부족"
+                f" ({current}/{per_exchange}, 수집 실패 {failures[market]})"
+            )
 
     if bars_csv:
         save_csv(bars_csv, (*Stock._fields, *Bar._fields),
@@ -402,13 +421,14 @@ def analyze(end, per_exchange, workers, bars_csv, cache_dir, source="auto"):
     errors = []
     available = ("yahoo", "nasdaq") if source == "auto" else (source,)
     for provider in available:
+        print(f"{SOURCE_NAMES[provider]} 일봉 확인 중", file=sys.stderr, flush=True)
         try:
             result = analyze_source(end, stocks, workers, bars_csv, cache_dir, provider)
             return (*result, provider, as_of)
-        except SourceLimited as error:
+        except SourceUnavailable as error:
             errors.append(str(error))
             print(str(error), file=sys.stderr)
-    raise ValueError(" / ".join(errors) + " · 제공처 요청 제한으로 보고서를 갱신하지 못했습니다.")
+    raise ValueError(" / ".join(errors) + " · 새 보고서를 생성하지 못했습니다.")
 
 
 def main():
