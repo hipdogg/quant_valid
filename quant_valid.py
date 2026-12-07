@@ -155,20 +155,20 @@ def atr14(bars):
     )
 
 
-def trade_levels(high, atr):
+def trade_levels(high, atr, price_tick=tick):
     # Buy only on a break above the most recent session high.
-    step = tick(high)
+    step = price_tick(high)
     entry = (high // step + 1) * step
     raw_stop = entry - 1.5 * atr
-    step = tick(raw_stop)
+    step = price_tick(raw_stop)
     stop = math.floor(raw_stop / step) * step
     raw_target = entry + 2 * (entry - stop)
-    step = tick(raw_target)
+    step = price_tick(raw_target)
     target = math.ceil(raw_target / step) * step
     return entry, stop, target
 
 
-def screen(stock, bars, session):
+def screen(stock, bars, session, *, min_turnover=2_000_000_000, price_tick=tick):
     if not stock.tradable or len(bars) < 61 or bars[-1].day != session:
         return None
     close = bars[-1].close
@@ -180,10 +180,10 @@ def screen(stock, bars, session):
     atr = atr14(bars)
     volatility = atr / close
     if not (close > sma20 > sma60 and momentum20 > 0 and momentum60 > 0
-            and turnover >= 2_000_000_000 and 0.005 <= volatility <= 0.07):
+            and turnover >= min_turnover and 0.005 <= volatility <= 0.07):
         return None
 
-    entry, stop, target = trade_levels(bars[-1].high, atr)
+    entry, stop, target = trade_levels(bars[-1].high, atr, price_tick)
     score = (0.6 * momentum20 + 0.4 * momentum60) / volatility
     return Plan(stock, session, close, entry, stop, target, score, 100 * momentum20,
                 100 * momentum60, 100 * volatility, turnover, (target - entry) / (entry - stop))
@@ -329,7 +329,26 @@ def current_market_states(start, session, observed_days):
     return list(market_trends(indices, sorted(dates)))[-1]
 
 
-def save_report(path, report, generated_at):
+@dataclass(frozen=True)
+class ReportPresentation:
+    market: str = "코스피 · 코스닥"
+    liquidity: str = "20억 원"
+    source: str = "네이버 금융"
+    note: str = ""
+    price_scale: int = 1
+    validation: str = (
+        "80:20과 최대 10일 보유는 비교 설정입니다. 코스피·코스닥 3년 표본의 후반 "
+        "267거래일에서 기본 비용 수익률은 +1.89%, 비용 스트레스에서는 −8.78%였습니다. "
+        "새 기간의 수익성은 확인되지 않았습니다."
+    )
+
+    def price(self, value):
+        if self.price_scale == 1:
+            return f"{value:,}원"
+        return f"${value / self.price_scale:,.2f}"
+
+
+def save_report(path, report, generated_at, presentation=ReportPresentation()):
     use_recent = report.ranking == RECENT_RANKING
     use_efficiency = use_recent or report.ranking == TREND_RANKING
     if use_efficiency:
@@ -338,24 +357,21 @@ def save_report(path, report, generated_at):
     <p>모멘텀 = 20거래일 수익률 × 0.6 + 60거래일 수익률 × 0.4</p>
     <p>추세 효율 = 최근 20개 종가 변화 구간의 순상승폭 ÷ 일별 종가 변화 절댓값 합계</p>
     <p>중기 점수 = 모멘텀 백분위 × 0.7 + 추세 효율 백분위 × 0.3.
-       백분위는 같은 날 기본 조건을 통과한 코스피·코스닥 후보를 합쳐 계산하며 0~1로 표시합니다.
-       선택형 시장 필터는 이 점수를 계산한 뒤 적용합니다.
-       이 보고서는 수집된 유효 일봉으로 계산하며, 과거 비교는 거래일 연속성을 확인한 일봉을 사용했습니다.</p>
+       백분위는 같은 날 기본 조건을 통과한 두 시장의 후보를 합쳐 계산하며 0~1로 표시합니다.</p>
     """
         if use_recent:
             ranking_label = "중기 점수 80% + 5일 수익률 백분위 20%"
-            ranking_rule += """
+            ranking_rule += f"""
     <p>5일 수익률 = 최신 종가 ÷ 5개 일봉 이전 종가 − 1.
        선정 점수 = 중기 점수 × 0.8 + 5일 수익률 백분위 × 0.2.</p>
-    <p>80:20과 최대 10일 보유는 비교 설정입니다. 이전 3년 표본의 후반 267거래일에서
-       기본 비용 수익률은 +1.89%, 비용 스트레스에서는 −8.78%였습니다.
-       새 기간의 수익성은 확인되지 않았습니다.</p>"""
+    <p>{escape(presentation.validation)}</p>"""
         else:
             ranking_rule += "<p>중기 점수를 그대로 최종 순위에 사용합니다.</p>"
     else:
         ranking_label = "기존 모멘텀 ÷ ATR"
         ranking_rule = """
     <p>선정 점수 = (20거래일 수익률 × 0.6 + 60거래일 수익률 × 0.4) ÷ (14일 ATR ÷ 종가)</p>"""
+    scope_note = f'<p class="meta">{escape(presentation.note)}</p>' if presentation.note else ""
     market_note = ""
     if report.market_states is not None:
         labels = {True: "진입 허용", False: "진입 보류", None: "자료 부족"}
@@ -365,7 +381,7 @@ def save_report(path, report, generated_at):
                        '이 설정은 비교 검증용입니다.</p>')
     cards = []
     for rank, plan in enumerate(report.picks, 1):
-        market = {"KOSPI": "코스피", "KOSDAQ": "코스닥"}[plan.stock.market]
+        market = {"KOSPI": "코스피", "KOSDAQ": "코스닥"}.get(plan.stock.market, plan.stock.market)
         factors = ""
         if use_efficiency and plan.trend_efficiency is not None:
             factors = (f'<p class="meta">추세 효율 {plan.trend_efficiency:.2f} · '
@@ -377,11 +393,11 @@ def save_report(path, report, generated_at):
         cards.append(f"""
         <article>
           <h2>{rank}. {escape(plan.stock.name)}</h2>
-          <p class="meta">{market} · {escape(plan.stock.code)} · 기준일 종가 {plan.close:,}원</p>
+          <p class="meta">{market} · {escape(plan.stock.code)} · 기준일 종가 {presentation.price(plan.close)}</p>
           <dl>
-            <div><dt>진입가</dt><dd>{plan.entry:,}원</dd></div>
-            <div class="stop"><dt>손절가</dt><dd>{plan.stop:,}원</dd></div>
-            <div class="target"><dt>익절가</dt><dd>{plan.target:,}원</dd></div>
+            <div><dt>진입가</dt><dd>{presentation.price(plan.entry)}</dd></div>
+            <div class="stop"><dt>손절가</dt><dd>{presentation.price(plan.stop)}</dd></div>
+            <div class="target"><dt>익절가</dt><dd>{presentation.price(plan.target)}</dd></div>
           </dl>
           <p class="meta">선정 점수 {plan.score:.2f} · 계획 손익비 {plan.reward_risk:.2f} 대 1</p>
           <p class="meta">20거래일 수익률 {plan.return20_pct:+.1f}% ·
@@ -394,7 +410,7 @@ def save_report(path, report, generated_at):
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>퀀트 투자 보고서 · {report.session}</title>
+<title>{escape(presentation.market)} 퀀트 투자 보고서 · {report.session}</title>
 <style>
 body {{ margin: 0; color: #14243b; background: #f2f5f9;
         font-family: -apple-system, BlinkMacSystemFont, sans-serif; line-height: 1.55; }}
@@ -430,8 +446,9 @@ details p {{ margin-top: .5rem; }}
   </div>
 </header>
 <main class="wrap">
-  <p class="meta">코스피 · 코스닥 | 수집 성공 {report.received:,}/{report.total:,}종목 ·
+  <p class="meta">{escape(presentation.market)} | 수집 성공 {report.received:,}/{report.total:,}종목 ·
      조건 충족 {report.eligible:,}종목 · 선정 {len(report.picks)}종목</p>
+  {scope_note}
   {market_note}
   <p class="strategy">다음 거래일에 진입가까지 상승해 해당 가격에 체결할 수 있을 때 매수를 검토합니다.
      손절가 또는 익절가에 먼저 도달하면 청산을 검토합니다.
@@ -442,15 +459,15 @@ details p {{ margin-top: .5rem; }}
     <ul>
       <li>거래 가능 종목 중 기준 거래일 일봉이 있고 유효 일봉이 61개 이상인 종목을 검사합니다.</li>
       <li>종가 &gt; 20일 이동평균 &gt; 60일 이동평균이고, 20·60거래일 수익률이 각각 0%를 넘어야 합니다.</li>
-      <li>최근 20거래일 추정 거래대금 중앙값은 20억 원 이상,
+      <li>최근 20거래일 추정 거래대금 중앙값은 {escape(presentation.liquidity)} 이상,
           종가 대비 14일 평균 실제 변동폭(ATR)은 0.5~7%여야 합니다.</li>
     </ul>
     {ranking_rule}
     <p>조건을 충족한 종목을 점수순으로 최대 {RECOMMENDATION_COUNT}개 선정합니다. 동점이면 종목코드 오름차순입니다.</p>
   </details>
   <footer class="meta">
-    <p>시세 출처는 네이버 금융입니다. 계획 손익비에는 수수료, 세금, 체결 가격 차이가 반영되지 않습니다.
-       전략별 비용 차감 성과는 별도의 수익성 검증 보고서에서 확인할 수 있습니다.</p>
+    <p>시세 출처는 {escape(presentation.source)}입니다.
+       계획 손익비에는 수수료, 세금, 체결 가격 차이가 반영되지 않습니다.</p>
   </footer>
 </main>
 </body>

@@ -1,0 +1,87 @@
+import csv
+import json
+import unittest
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+import quant_usa as usa
+from quant_valid import Analysis, Bar, RECENT_RANKING, Stock, save_report, trade_levels
+
+
+class QuantUsaTests(unittest.TestCase):
+    def test_directory_filters_venues_and_non_equity(self):
+        title = "Symbol|Security Name|Listing Exchange|ETF|Test Issue|Financial Status|NextShares\n"
+        rows = ("AAPL|Apple Common Stock|Q|N|N|N|N\n"
+                "BRK.B|Berkshire Common Stock|N|N|N||N\n"
+                "SPY|Some fund|N|Y|N||N\n"
+                "PREF|Preferred stock|Q|N|N|N|N\n"
+                "WRT|Example warrants|N|N|N||N\n"
+                "TEST|Test issue|Q|N|Y|N|N\n")
+        result = usa.official_stocks(title + rows)
+        self.assertEqual({ticker: stock.market for ticker, stock in result.items()},
+                         {"AAPL": "NASDAQ", "BRK.B": "NYSE"})
+
+    def test_quote_parsing_keeps_subcent_prices_and_reuses_cache(self):
+        day = date(2026, 12, 4)
+        timestamp = int(datetime(2026, 12, 4, 9, 30, tzinfo=usa.NY).timestamp())
+        raw = json.dumps({"chart": {"error": None, "result": [{
+            "meta": {"currency": "USD", "instrumentType": "EQUITY"},
+            "timestamp": [timestamp],
+            "indicators": {"quote": [
+                {"open": [100.00], "high": [101.1599], "low": [99.05],
+                 "close": [100.30], "volume": [3_000_000]}]},
+        }]}})
+        with TemporaryDirectory() as directory, patch.object(usa, "fetch", return_value=raw) as fetch:
+            cache = Path(directory)
+            first = usa.history("BRK.B", day, day, cache)
+            second = usa.history("BRK.B", day, day, cache)
+            self.assertEqual(first, second)
+            self.assertEqual(first[day].high, 1_011_599)
+            self.assertEqual(first[day].day, day)
+            self.assertEqual(fetch.call_count, 1)
+            self.assertTrue(fetch.call_args.args[0].endswith("/BRK-B"))
+
+    def test_cent_order_levels(self):
+        self.assertEqual(trade_levels(1_011_599, 10_000, usa.usd_tick),
+                         (1_011_600, 996_600, 1_041_600))
+        self.assertEqual(trade_levels(101_000, 1_000, usa.usd_tick)[0], 101_100)
+
+    def test_us_dollar_liquidity_and_contiguous_history(self):
+        days = [date(2026, 9, 1) + timedelta(days=i) for i in range(61)]
+        stock = Stock("ACME", "Acme Common Stock", "NASDAQ", True)
+        bars = {}
+        for index, day in enumerate(days):
+            close = 100_000 + index * 500
+            bars[day] = Bar(day, close-300, close+600, close-500, close, 300_000)
+        count, picks, missing, jumps = usa.screen_usa([stock], {stock: bars}, days)
+        self.assertEqual((count, missing, jumps), (1, 0, 0))
+        self.assertEqual(picks[0].return5_percentile, .5)
+        result = Analysis(days[0], days[-1], days[-1], 1, 1, 1, picks, ranking=RECENT_RANKING)
+        with TemporaryDirectory() as directory:
+            path = Path(directory)
+            usa.save_pick_csv(path / "picks.csv", result)
+            with (path / "picks.csv").open(encoding="utf-8-sig") as stream:
+                row, = csv.DictReader(stream)
+            self.assertEqual(float(row["entry"]), picks[0].entry / usa.SCALE)
+            self.assertGreater(float(row["turnover20_usd"]), 2_000_000)
+            self.assertNotIn("turnover20_krw", row)
+            html = path / "report.html"
+            save_report(html, result, datetime(2026, 12, 4, tzinfo=usa.SEOUL), usa.ReportPresentation(
+                market="미국", source="Yahoo Finance", liquidity="200만 달러", price_scale=usa.SCALE,
+                validation="미국 시장 수익성 미검증",
+            ))
+            content = html.read_text()
+            self.assertIn("$13.00", content)
+            self.assertIn("200만 달러", content)
+            self.assertNotIn("+1.89%", content)
+        sparse = dict(bars)
+        del sparse[days[15]]
+        self.assertEqual(usa.screen_usa([stock], {stock: sparse}, days), (0, [], 1, 0))
+        thin = {day: bar._replace(volume=10_000) for day, bar in bars.items()}
+        self.assertEqual(usa.screen_usa([stock], {stock: thin}, days), (0, [], 0, 0))
+
+
+if __name__ == "__main__":
+    unittest.main()
