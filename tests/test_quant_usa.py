@@ -2,9 +2,11 @@ import csv
 import json
 import unittest
 from datetime import date, datetime, timedelta
+from email.message import Message
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 import quant_usa as usa
 from quant_valid import Analysis, Bar, RECENT_RANKING, Stock, save_report, trade_levels
@@ -42,6 +44,51 @@ class QuantUsaTests(unittest.TestCase):
             self.assertEqual(first[day].day, day)
             self.assertEqual(fetch.call_count, 1)
             self.assertTrue(fetch.call_args.args[0].endswith("/BRK-B"))
+
+    def test_rate_limit_stops_shared_provider_requests(self):
+        headers = Message()
+        headers["Retry-After"] = "60"
+        url = "https://query1.finance.yahoo.com/test"
+        denied = HTTPError(url, 429, "Too Many Requests", headers, None)
+        gate = usa.Pacer(interval=0)
+        with patch.object(usa, "urlopen", side_effect=denied) as request:
+            for _ in range(2):
+                with self.assertRaisesRegex(usa.SourceLimited, r"HTTP 429.*Retry-After 60"):
+                    usa.fetch(url, pacer=gate)
+            self.assertEqual(request.call_count, 1)
+
+    def test_auto_uses_one_complete_source_after_rate_limit(self):
+        day = date(2026, 12, 4)
+        denied = usa.SourceLimited("query1.finance.yahoo.com", 429)
+        result = (object(), 0, 0)
+        with TemporaryDirectory() as directory, \
+             patch.object(usa, "load_universe", return_value=([], "2026-12-06")), \
+             patch.object(usa, "analyze_source", side_effect=[denied, result]) as analyze:
+            self.assertEqual(usa.analyze(day, 100, 6, None, Path(directory)),
+                             (*result, "nasdaq", "2026-12-06"))
+            self.assertEqual([call.args[-1] for call in analyze.call_args_list], ["yahoo", "nasdaq"])
+
+    def test_snapshot_available_on_first_run_when_screener_is_throttled(self):
+        denied = usa.SourceLimited("api.nasdaq.com", 429)
+        with TemporaryDirectory() as directory, patch.object(usa, "fetch", side_effect=denied):
+            stocks, as_of = usa.load_universe(Path(directory), date(2026, 12, 4), 100)
+        self.assertEqual(len(stocks), 200)
+        self.assertEqual({market: sum(row.market == market for row in stocks)
+                          for market in ("NASDAQ", "NYSE")}, {"NASDAQ": 100, "NYSE": 100})
+        self.assertIsInstance(date.fromisoformat(as_of), date)
+
+    def test_nasdaq_history_parsing_and_independent_cache(self):
+        day = date(2026, 12, 4)
+        row = {"date": "12/04/2026", "open": "$581.25", "high": "$585.00",
+               "low": "$578.37", "close": "$581.95", "volume": "3,977,537"}
+        raw = json.dumps({"status":{"rCode":200}, "data":{"tradesTable":{"rows":[row]}}})
+        with TemporaryDirectory() as directory, patch.object(usa, "fetch", return_value=raw) as fetch:
+            cache=Path(directory)
+            bars=usa.history("BRK.B", day, day, cache, source="nasdaq")
+            self.assertEqual(bars[day].close, 5_819_500)
+            self.assertEqual(bars[day].volume, 3_977_537)
+            self.assertIn("/quote/BRK.B/historical", fetch.call_args.args[0])
+            self.assertTrue(list((cache/"nasdaq").glob("*.json.gz")))
 
     def test_cent_order_levels(self):
         self.assertEqual(trade_levels(1_011_599, 10_000, usa.usd_tick),
