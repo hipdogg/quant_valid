@@ -54,6 +54,11 @@ class Position:
     high: int
     ambiguous: bool = False
     blocked: bool = False
+    fill: int = 0
+
+    @property
+    def entry_price(self):
+        return self.fill or self.plan.entry
 
 
 class Window(NamedTuple):
@@ -91,9 +96,20 @@ def ranked_days(dataset, sessions):
         yield sorted(plans, key=lambda plan: (-plan.score, plan.stock.code))
 
 
+def entry_decision(plan, bar):
+    if bar is None or not bar.volume:
+        return None, "no_tradable_bar"
+    limit = plan.entry if plan.max_entry is None else plan.max_entry
+    if bar.open > limit:
+        return None, "gap_up"
+    if bar.high < plan.entry:
+        return None, "not_reached"
+    return max(plan.entry, bar.open), None
+
+
 def order_quantity(plan, equity, cash, setup):
     cost = setup.costs
-    unit = plan.entry * (1 + cost.buy_rate)
+    unit = (plan.max_entry or plan.entry) * (1 + cost.buy_rate)
     quantity = math.floor(min(cash, equity * CAP) / unit)
     if setup.risk:
         estimated_loss = unit - plan.stop * (1 - cost.sell_rate)
@@ -116,7 +132,7 @@ def exit_decision(position, bar, index, final, setup):
 
     stop_hit = stop is not None and bar.low <= stop
     target_hit = target is not None and bar.high >= target
-    entry_time_unknown = entered_today and bar.open < position.plan.entry
+    entry_time_unknown = entered_today and bar.open < position.entry_price
     ambiguous = stop_hit and (target_hit or (entry_time_unknown and bar.close > stop))
     if stop_hit:
         if not (ambiguous and setup.favorable_order):
@@ -142,7 +158,7 @@ def trailing_stop(position, dataset, sessions, index, bar, multiplier):
 
 def record_trade(position, bar, index, price, reason, sessions, setup):
     plan = position.plan
-    buy, sell = plan.entry * position.shares, price * position.shares
+    buy, sell = position.entry_price * position.shares, price * position.shares
     costs = setup.costs
     buy_fee = buy * costs.buy_fee
     sell_fee = sell * costs.sell_fee
@@ -152,7 +168,7 @@ def record_trade(position, bar, index, price, reason, sessions, setup):
     return {
         "code": plan.stock.code, "name": plan.stock.name, "score": round(plan.score, 8),
         "signal_day": plan.day, "entry_day": sessions[position.entered], "exit_day": bar.day,
-        "entry": plan.entry, "exit": price, "shares": position.shares,
+        "entry": position.entry_price, "exit": price, "shares": position.shares,
         "initial_stop": plan.stop, "exit_stop": position.stop if setup.use_stop else None,
         "target": plan.target if setup.use_target and not setup.trailing else None,
         "trailing_atr": setup.trailing or None,
@@ -192,22 +208,17 @@ def run_window(dataset, sessions, ranks, window, setup):
             result.orders["submitted"] += 1
             code = plan.stock.code
             bar = today.get(code)
-            if bar is None or bar.volume == 0:
-                result.orders["no_tradable_bar"] += 1
-                continue
-            if bar.open > plan.entry:
-                result.orders["gap_up"] += 1
-                continue
-            if bar.high < plan.entry:
-                result.orders["not_reached"] += 1
+            fill, rejection = entry_decision(plan, bar)
+            if rejection is not None:
+                result.orders[rejection] += 1
                 continue
             quantity = order_quantity(plan, equity, result.cash, setup)
             if not quantity:
                 result.orders["insufficient_cash_or_budget"] += 1
                 continue
-            paid = quantity * plan.entry * (1 + setup.costs.buy_rate)
+            paid = quantity * fill * (1 + setup.costs.buy_rate)
             result.cash -= paid
-            positions[code] = Position(plan, index, quantity, paid, plan.entry, plan.stop, plan.entry)
+            positions[code] = Position(plan, index, quantity, paid, fill, plan.stop, fill, fill=fill)
             result.orders["filled"] += 1
 
         for code, position in list(positions.items()):
@@ -243,7 +254,7 @@ def run_window(dataset, sessions, ranks, window, setup):
     for code, position in positions.items():
         result.unresolved.append({
             "code": code, "name": position.plan.stock.name, "entry_day": sessions[position.entered],
-            "entry": position.plan.entry, "shares": position.shares, "last_price": position.last,
+            "entry": position.entry_price, "shares": position.shares, "last_price": position.last,
             "marked_value": position.last * position.shares * (1 - setup.costs.sell_rate),
             "at_cost": position.paid, "ambiguous": position.ambiguous,
             "reason": "가격 단절 이후 동결" if position.blocked else "구간 종료일 거래 불가",

@@ -1,0 +1,29 @@
+name: Korean expected-return comparison
+on:
+  push:
+    branches: [codex/expected-net-kr]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s tests -v
+  compare:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: .validation-cache
+          key: kr-naver-quote-cache-2023-12-02-2026-12-01
+      - run: python3 validate_expected.py --start 2023-12-02 --end 2026-12-01 --workers 12
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kr-expected-net-results
+          path: reports/expected-validation/
+          retention-days: 14

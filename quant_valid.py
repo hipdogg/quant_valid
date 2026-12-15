@@ -27,6 +27,7 @@ from market_filter import MARKET_SMA, MARKETS, market_trends
 RECENT_RANKING = "recent-strength"
 TREND_RANKING = "trend-efficiency"
 BASELINE_RANKING = "baseline"
+EXPECTED_RANKING = "expected-net"
 RECOMMENDATION_COUNT = 10
 MAX_HOLD_SESSIONS = 10
 RECENT_WEIGHT = 0.2
@@ -67,6 +68,10 @@ class Plan:
     efficiency_percentile: Optional[float] = None
     return5_pct: Optional[float] = None
     return5_percentile: Optional[float] = None
+    max_entry: Optional[int] = None
+    fill_probability: Optional[float] = None
+    signal_reason: str = ""
+    market_regime: str = ""
 
 
 def fetch(url, **params):
@@ -114,7 +119,12 @@ def listed_stocks(market):
     ]
 
 
-def history(stock, start, end):
+def history(stock, start, end, calendar=None):
+    if calendar:
+        from validation_data import clean_stock, source_rows
+
+        bars, _ = clean_stock(source_rows(stock.code, start, end), calendar, Counter())
+        return list(bars.values())
     raw = fetch(
         "https://api.finance.naver.com/siseJson.naver",
         symbol=stock.code, requestType=1, timeframe="day",
@@ -261,8 +271,18 @@ class Analysis:
     ranking: str = BASELINE_RANKING
 
 
-def analyze(end, workers, bars_csv=None, market_filter=False, ranking=RECENT_RANKING):
+def analyze(end, workers, bars_csv=None, market_filter=False, ranking=RECENT_RANKING, model=None):
     start = end - timedelta(days=119)
+    indices, calendar = {}, ()
+    if ranking == EXPECTED_RANKING:
+        if model is None:
+            raise ValueError("기대수익 모드에는 검증으로 생성한 모델이 필요합니다.")
+        from validation_data import index_closes, source_rows
+
+        indices = {market: index_closes(source_rows(market, start, end), start, end) for market in MARKETS}
+        calendar = sorted(set().union(*(set(series) for series in indices.values())))
+        if len(calendar) < 61 or any(len(series) != len(calendar) for series in indices.values()):
+            raise ValueError("기대수익 모드에 필요한 연속된 시장 지수 일봉 부족")
     stocks = []
     for market in ("KOSPI", "KOSDAQ"):
         listed = sorted(listed_stocks(market))
@@ -271,7 +291,8 @@ def analyze(end, workers, bars_csv=None, market_filter=False, ranking=RECENT_RAN
 
     data, failures = {}, []
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        requests = {pool.submit(history, stock, start, end): stock for stock in stocks}
+        requests = {pool.submit(history, stock, start, end, *([calendar] if calendar else [])): stock
+                    for stock in stocks}
         for count, result in enumerate(as_completed(requests), 1):
             stock = requests[result]
             try:
@@ -300,6 +321,24 @@ def analyze(end, workers, bars_csv=None, market_filter=False, ranking=RECENT_RAN
     if (end - session).days > 7 or count < 0.8 * len(stocks):
         raise ValueError(f"최신 거래일을 충분히 확인할 수 없습니다 ({session}, {count}종목)")
 
+    if ranking == EXPECTED_RANKING:
+        from expected_net import candidate, markets_at, rank_candidates
+
+        if session <= model.through:
+            raise ValueError("보고서 기준 거래일은 모델 훈련 종료일보다 뒤여야 합니다.")
+        dates = [day for day in calendar if day <= session][-61:]
+        markets = markets_at(indices, dates)
+        if len(markets) != len(MARKETS) or dates[-1] != session:
+            raise ValueError("기준 거래일까지 필요한 시장 지수 일봉 부족")
+        candidates = []
+        for stock, bars in data.items():
+            recent = bars[-61:]
+            if [bar.day for bar in recent] == dates and recent[-1].volume:
+                plan = screen(stock, recent, session)
+                if plan is not None:
+                    candidates.append(candidate(plan, recent, markets[stock.market], model.policy))
+        picks = rank_candidates(candidates, model, RECOMMENDATION_COUNT)
+        return Analysis(start, end, session, len(stocks), len(data), len(candidates), picks, ranking=ranking)
     plans = [plan for stock, bars in data.items() if (plan := screen(stock, bars, session))]
     if ranking != BASELINE_RANKING:
         plans = rank_by_trend_efficiency(plans, data)
@@ -349,9 +388,18 @@ class ReportPresentation:
 
 
 def save_report(path, report, generated_at, presentation=ReportPresentation()):
+    use_expected = report.ranking == EXPECTED_RANKING
     use_recent = report.ranking == RECENT_RANKING
     use_efficiency = use_recent or report.ranking == TREND_RANKING
-    if use_efficiency:
+    if use_expected:
+        ranking_label = "주문당 비용 차감 기대수익 · 실험"
+        ranking_rule = """
+    <p>미체결 주문은 수익률 0으로 포함합니다. 매수·매도 수수료 각 0.10%,
+       매도세 0.20%, 매수·매도 슬리피지 각 0.10% 가정으로 학습한 주문당 기대수익입니다.</p>
+    <p>시장 대비 강세, 추세 효율, 단기 이격과 거래량, 거래대금, 하방 변동성,
+       시장 추세와 변동성, 진입 거리와 허용 매수가 폭을 사용합니다.
+       기대수익이 양수인 종목만 표시합니다.</p>"""
+    elif use_efficiency:
         ranking_label = "모멘텀 70% + 추세 효율 30%"
         ranking_rule = """
     <p>모멘텀 = 20거래일 수익률 × 0.6 + 60거래일 수익률 × 0.4</p>
@@ -390,20 +438,35 @@ def save_report(path, report, generated_at, presentation=ReportPresentation()):
         if use_recent and plan.return5_percentile is not None:
             factors = (f'<p class="meta">5거래일 수익률 {plan.return5_pct:+.2f}% · '
                        f'5일 수익률 백분위 {plan.return5_percentile:.2f}</p>') + factors
+        entry_label = "진입가"
+        price_cap = ""
+        score_text = f"선정 점수 {plan.score:.2f}"
+        if use_expected:
+            entry_label = "진입 트리거"
+            price_cap = f'<div><dt>최대 매수가</dt><dd>{presentation.price(plan.max_entry)}</dd></div>'
+            score_text = f"주문당 기대수익 {plan.score:+.2%} · 추정 체결률 {plan.fill_probability:.0%}"
+            factors += (f'<p class="meta">시장 국면 {escape(plan.market_regime)} · '
+                        f'{escape(plan.signal_reason)}</p>')
         cards.append(f"""
         <article>
           <h2>{rank}. {escape(plan.stock.name)}</h2>
           <p class="meta">{market} · {escape(plan.stock.code)} · 기준일 종가 {presentation.price(plan.close)}</p>
           <dl>
-            <div><dt>진입가</dt><dd>{presentation.price(plan.entry)}</dd></div>
+            <div><dt>{entry_label}</dt><dd>{presentation.price(plan.entry)}</dd></div>
+            {price_cap}
             <div class="stop"><dt>손절가</dt><dd>{presentation.price(plan.stop)}</dd></div>
             <div class="target"><dt>익절가</dt><dd>{presentation.price(plan.target)}</dd></div>
           </dl>
-          <p class="meta">선정 점수 {plan.score:.2f} · 계획 손익비 {plan.reward_risk:.2f} 대 1</p>
+          <p class="meta">{score_text} · 계획 손익비 {plan.reward_risk:.2f} 대 1</p>
           <p class="meta">20거래일 수익률 {plan.return20_pct:+.1f}% ·
              60거래일 수익률 {plan.return60_pct:+.1f}% · ATR 비율 {plan.atr14_pct:.2f}%</p>
           {factors}
         </article>""")
+    entry_note = (
+        "다음 거래일에 진입 트리거를 넘고 최대 매수가 이내일 때만 매수를 검토합니다. "
+        "시가가 최대 매수가보다 높으면 당일 진입을 건너뜁니다."
+        if use_expected else "다음 거래일에 진입가까지 상승해 해당 가격에 체결할 수 있을 때 매수를 검토합니다."
+    )
     content = "".join(cards) if cards else "<p>선정 조건을 충족한 종목이 없습니다.</p>"
     page = f"""<!doctype html>
 <html lang="ko">
@@ -450,7 +513,7 @@ details p {{ margin-top: .5rem; }}
      조건 충족 {report.eligible:,}종목 · 선정 {len(report.picks)}종목</p>
   {scope_note}
   {market_note}
-  <p class="strategy">다음 거래일에 진입가까지 상승해 해당 가격에 체결할 수 있을 때 매수를 검토합니다.
+  <p class="strategy">{entry_note}
      손절가 또는 익절가에 먼저 도달하면 청산을 검토합니다.
      둘 다 닿지 않으면 진입일을 1일째로 세어 {MAX_HOLD_SESSIONS}거래일째 종가 청산을 기준으로 봅니다.</p>
   {content}
@@ -488,8 +551,13 @@ details p {{ margin-top: .5rem; }}
 def run(args):
     seoul = ZoneInfo("Asia/Seoul")
     end = datetime.now(seoul).date() - timedelta(days=1)
+    extra = {}
+    if args.ranking == EXPECTED_RANKING:
+        from expected_net import read_model
+
+        extra["model"] = read_model(args.model)
     report = analyze(end, args.workers, args.bars_csv, market_filter=args.market_filter,
-                     ranking=args.ranking)
+                     ranking=args.ranking, **extra)
     variant = "" if args.ranking == RECENT_RANKING else f"-{args.ranking}"
     if args.market_filter:
         variant += "-market-filter"
@@ -518,13 +586,18 @@ def main():
     parser.add_argument("--workers", type=int, choices=range(1, 33), default=12, metavar="1–32")
     parser.add_argument("--report-dir", type=Path, default=Path("reports"),
                         help="HTML 보고서 저장 폴더 (기본값: reports)")
-    parser.add_argument("--ranking", choices=(RECENT_RANKING, TREND_RANKING, BASELINE_RANKING),
+    parser.add_argument("--ranking", choices=(RECENT_RANKING, TREND_RANKING, BASELINE_RANKING, EXPECTED_RANKING),
                         default=RECENT_RANKING, help="후보 순위 방식 (기본값: recent-strength)")
     parser.add_argument("--market-filter", action="store_true",
                         help="신호일 소속 지수가 60거래일 평균 위에 있을 때만 후보 선정")
     parser.add_argument("--csv", type=Path, help="후보와 선정 지표를 CSV에 저장")
     parser.add_argument("--bars-csv", type=Path, help="수집 일봉을 CSV에 저장")
+    parser.add_argument("--model", type=Path, help="기대수익 실험용 학습 모델 JSON")
     args = parser.parse_args()
+    if (args.ranking == EXPECTED_RANKING) != (args.model is not None):
+        parser.error("--ranking expected-net과 --model을 함께 지정하세요.")
+    if args.ranking == EXPECTED_RANKING and args.market_filter:
+        parser.error("기대수익 모드는 자체 시장 국면을 사용합니다.")
     if args.csv and args.bars_csv and args.csv.resolve() == args.bars_csv.resolve():
         parser.error("후보 CSV와 일봉 CSV는 서로 다른 경로를 지정하세요.")
     try:
