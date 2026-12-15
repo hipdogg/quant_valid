@@ -41,6 +41,7 @@ class Setup:
     market_filter: bool = False
     use_stop: bool = True
     use_target: bool = True
+    slots: int = SLOTS
 
 
 @dataclass
@@ -94,7 +95,7 @@ def ranked_days(dataset, sessions):
 def order_quantity(plan, equity, cash, setup):
     cost = setup.costs
     unit = plan.entry * (1 + cost.buy_rate)
-    quantity = math.floor(min(cash, equity * CAP) / unit)
+    quantity = math.floor(min(cash, equity * (1 / setup.slots)) / unit)
     if setup.risk:
         estimated_loss = unit - plan.stop * (1 - cost.sell_rate)
         quantity = min(quantity, math.floor(equity * setup.risk / estimated_loss))
@@ -177,7 +178,7 @@ def run_window(dataset, sessions, ranks, window, setup):
 
         # Orders expire today. No reuse of same-day sale proceeds.
         orders = [plan for plan in ranks[index-1] if plan.stock.code not in positions]
-        if trends is not None and len(positions) < SLOTS:
+        if trends is not None and len(positions) < setup.slots:
             # The condition is evaluated at the signal close, never on the fill day's close.
             permitted = []
             for plan in orders:
@@ -188,7 +189,7 @@ def run_window(dataset, sessions, ranks, window, setup):
                     reason = "index_unavailable" if state is None else "market_filter_paused"
                     result.orders[reason] += 1
             orders = permitted
-        for plan in orders[:SLOTS - len(positions)]:
+        for plan in orders[:setup.slots - len(positions)]:
             result.orders["submitted"] += 1
             code = plan.stock.code
             bar = today.get(code)

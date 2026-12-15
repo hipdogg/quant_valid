@@ -5,7 +5,7 @@ from datetime import date, timedelta
 from ablation import individual_orders, order_statistics
 from quant_valid import Bar, Plan, Stock
 from validation_data import Dataset
-from validation_engine import Setup, Window
+from validation_engine import Setup, Window, run_window
 
 
 class AblationTests(unittest.TestCase):
@@ -73,6 +73,24 @@ class AblationTests(unittest.TestCase):
         self.assertAlmostEqual(five_day[3], 1045 * (1 - extended.costs.sell_rate) / 1000.5 - 1)
         self.assertEqual(individual_orders(self.dataset, self.days, self.ranks, self.window,
                                            self.setup, minimum_horizon=10), [])
+
+    def test_trailing_order_and_account_use_the_same_next_session_stop(self):
+        signal = self.days[0]
+        self.days = [signal + timedelta(days=i) for i in range(-14, 3)]
+        self.dataset.quotes = {day: {} for day in self.days}
+        self.ranks = [[] for _ in self.days]
+        self.ranks[14] = [self.plan]
+        for index in range(15):
+            self.quote(index, opening=980, high=990, low=970, close=980)
+        self.quote(15, opening=1000, high=1100, low=980, close=1090)
+        self.quote(16, opening=1020, high=1030, low=995, close=1000)
+        setup = replace(self.setup, hold=2, trailing=1.5, slots=10)
+        window = Window("구간", 15, 17)
+        order, = individual_orders(self.dataset, self.days, self.ranks, window, setup)
+        trade, = run_window(self.dataset, self.days, self.ranks, window, setup).trades
+        self.assertEqual(trade["exit_day"], self.days[16])
+        self.assertEqual(trade["exit"], 1020)
+        self.assertAlmostEqual(trade["net_return"], order[3])
 
 
 if __name__ == "__main__":

@@ -98,6 +98,19 @@ class DailyRankingTests(unittest.TestCase):
         self.assertEqual(len(report.picks), 10)
         self.assertEqual([p.stock.code for p in report.picks], [f"{i:06d}" for i in range(12, 2, -1)])
 
+    def test_optional_horizon_and_trailing_report(self):
+        report = q.Analysis(self.day, self.day, self.day, 1, 1, 1, [self.plan],
+                            ranking=q.RECENT_RANKING)
+        with TemporaryDirectory() as directory, patch.object(q, "analyze", return_value=report):
+            args = ["quant_valid.py", "--report-dir", directory, "--hold-days", "20", "--trailing-stop"]
+            with patch("sys.argv", args):
+                q.main()
+            html = (Path(directory) / f"quant-report-{self.day}-20d-trailing.html").read_text()
+        self.assertIn("20거래일째 종가", html)
+        self.assertIn("초기 손절가", html)
+        self.assertIn("다음 거래일부터 적용", html)
+        self.assertNotIn("<dt>익절가</dt>", html)
+
 
 if __name__ == "__main__":
     unittest.main()

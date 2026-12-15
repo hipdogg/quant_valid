@@ -29,6 +29,9 @@ TREND_RANKING = "trend-efficiency"
 BASELINE_RANKING = "baseline"
 RECOMMENDATION_COUNT = 10
 MAX_HOLD_SESSIONS = 10
+HOLD_CHOICES = (5, 10, 15, 20)
+TRAILING_ATR = 1.5
+TRAILING_HOLD_CHOICES = (10, 20)
 RECENT_WEIGHT = 0.2
 
 
@@ -337,10 +340,11 @@ class ReportPresentation:
     note: str = ""
     price_scale: int = 1
     validation: str = (
-        "80:20과 최대 10일 보유는 비교 설정입니다. 코스피·코스닥 3년 표본의 후반 "
-        "267거래일에서 기본 비용 수익률은 +1.89%, 비용 스트레스에서는 −8.78%였습니다. "
-        "새 기간의 수익성은 확인되지 않았습니다."
+        "동시 최대 10종목을 적용한 과거 비교에서 최대 5·10·15·20일의 고정 익절 전략과 "
+        "최대 10·20일의 추적 손절 전략은 모두 시간순 평가 구간에서 비용 차감 후 손실을 기록했습니다."
     )
+    hold_sessions: int = MAX_HOLD_SESSIONS
+    trailing_atr: float = 0
 
     def price(self, value):
         if self.price_scale == 1:
@@ -390,21 +394,30 @@ def save_report(path, report, generated_at, presentation=ReportPresentation()):
         if use_recent and plan.return5_percentile is not None:
             factors = (f'<p class="meta">5거래일 수익률 {plan.return5_pct:+.2f}% · '
                        f'5일 수익률 백분위 {plan.return5_percentile:.2f}</p>') + factors
+        stop_label = "초기 손절가" if presentation.trailing_atr else "손절가"
+        target = (f'<div class="target"><dt>익절가</dt><dd>{presentation.price(plan.target)}</dd></div>'
+                  if not presentation.trailing_atr else "")
+        reward = f" · 계획 손익비 {plan.reward_risk:.2f} 대 1" if not presentation.trailing_atr else ""
         cards.append(f"""
         <article>
           <h2>{rank}. {escape(plan.stock.name)}</h2>
           <p class="meta">{market} · {escape(plan.stock.code)} · 기준일 종가 {presentation.price(plan.close)}</p>
           <dl>
             <div><dt>진입가</dt><dd>{presentation.price(plan.entry)}</dd></div>
-            <div class="stop"><dt>손절가</dt><dd>{presentation.price(plan.stop)}</dd></div>
-            <div class="target"><dt>익절가</dt><dd>{presentation.price(plan.target)}</dd></div>
+            <div class="stop"><dt>{stop_label}</dt><dd>{presentation.price(plan.stop)}</dd></div>
+            {target}
           </dl>
-          <p class="meta">선정 점수 {plan.score:.2f} · 계획 손익비 {plan.reward_risk:.2f} 대 1</p>
+          <p class="meta">선정 점수 {plan.score:.2f}{reward}</p>
           <p class="meta">20거래일 수익률 {plan.return20_pct:+.1f}% ·
              60거래일 수익률 {plan.return60_pct:+.1f}% · ATR 비율 {plan.atr14_pct:.2f}%</p>
           {factors}
         </article>""")
     content = "".join(cards) if cards else "<p>선정 조건을 충족한 종목이 없습니다.</p>"
+    exit_rule = "손절가 또는 익절가에 먼저 도달하면 청산을 검토합니다."
+    if presentation.trailing_atr:
+        exit_rule = (f"고정 익절가 없이 추적 손절을 사용합니다. 매일 장 마감 후 보유 중 최고가에서 "
+                     f"{presentation.trailing_atr:g} ATR을 뺀 값으로 손절선을 높일 수 있으며, "
+                     "갱신된 손절선은 다음 거래일부터 적용합니다.")
     page = f"""<!doctype html>
 <html lang="ko">
 <head>
@@ -451,8 +464,8 @@ details p {{ margin-top: .5rem; }}
   {scope_note}
   {market_note}
   <p class="strategy">다음 거래일에 진입가까지 상승해 해당 가격에 체결할 수 있을 때 매수를 검토합니다.
-     손절가 또는 익절가에 먼저 도달하면 청산을 검토합니다.
-     둘 다 닿지 않으면 진입일을 1일째로 세어 {MAX_HOLD_SESSIONS}거래일째 종가 청산을 기준으로 봅니다.</p>
+     {exit_rule}
+     앞서 청산되지 않으면 진입일을 1일째로 세어 {presentation.hold_sessions}거래일째 종가 청산을 기준으로 봅니다.</p>
   {content}
   <details>
     <summary>선정 조건과 점수 계산</summary>
@@ -493,23 +506,33 @@ def run(args):
     variant = "" if args.ranking == RECENT_RANKING else f"-{args.ranking}"
     if args.market_filter:
         variant += "-market-filter"
+    if args.hold_days != MAX_HOLD_SESSIONS:
+        variant += f"-{args.hold_days}d"
+    if args.trailing_stop:
+        variant += "-trailing"
     report_path = args.report_dir / f"quant-report-{report.session}{variant}.html"
-    save_report(report_path, report, datetime.now(seoul))
+    presentation = ReportPresentation(hold_sessions=args.hold_days,
+                                      trailing_atr=TRAILING_ATR if args.trailing_stop else 0)
+    save_report(report_path, report, datetime.now(seoul), presentation)
     picks = report.picks
     print(f"수집 기간 {report.start} ~ {report.end} | 기준 거래일 {report.session}")
     print(f"수집 성공 {report.received:,}/{report.total:,} | "
           f"조건 충족 {report.eligible:,} | 선정 {len(picks)}")
-    print("순위  시장  코드    종목명  종가  진입가  손절가  익절가  점수")
+    exit_column = "청산 방식" if args.trailing_stop else "익절가"
+    print(f"순위  시장  코드    종목명  종가  진입가  손절가  {exit_column}  점수")
     for rank, plan in enumerate(picks, 1):
         print(f"{rank:>4}  {plan.stock.market}  {plan.stock.code}  {plan.stock.name}  "
-              f"{plan.close:,}  {plan.entry:,}  {plan.stop:,}  {plan.target:,}  {plan.score:.2f}")
+              f"{plan.close:,}  {plan.entry:,}  {plan.stop:,}  "
+              f"{'추적 손절' if args.trailing_stop else format(plan.target, ',')}  {plan.score:.2f}")
 
     print(f"보고서 저장: {report_path.resolve()}")
 
     if args.csv:
         columns = tuple(field.name for field in fields(Plan) if field.name != "stock")
-        save_csv(args.csv, ("rank", *Stock._fields, *columns, "ranking"),
-                 ((rank, *plan.stock, *(getattr(plan, key) for key in columns), report.ranking)
+        save_csv(args.csv, ("rank", *Stock._fields, *columns, "ranking", "hold_sessions", "trailing_atr"),
+                 ((rank, *plan.stock, *(None if args.trailing_stop and key in ("target", "reward_risk")
+                                       else getattr(plan, key) for key in columns),
+                   report.ranking, args.hold_days, presentation.trailing_atr)
                   for rank, plan in enumerate(picks, 1)))
 
 
@@ -523,8 +546,13 @@ def main():
     parser.add_argument("--market-filter", action="store_true",
                         help="신호일 소속 지수가 60거래일 평균 위에 있을 때만 후보 선정")
     parser.add_argument("--csv", type=Path, help="후보와 선정 지표를 CSV에 저장")
+    parser.add_argument("--hold-days", type=int, choices=HOLD_CHOICES, default=MAX_HOLD_SESSIONS,
+                        help="최대 보유 거래일")
+    parser.add_argument("--trailing-stop", action="store_true", help="고정 익절 대신 1.5 ATR 추적 손절")
     parser.add_argument("--bars-csv", type=Path, help="수집 일봉을 CSV에 저장")
     args = parser.parse_args()
+    if args.trailing_stop and args.hold_days not in TRAILING_HOLD_CHOICES:
+        parser.error("추적 손절 비교 설정의 최대 보유기간은 10일 또는 20일입니다.")
     if args.csv and args.bars_csv and args.csv.resolve() == args.bars_csv.resolve():
         parser.error("후보 CSV와 일봉 CSV는 서로 다른 경로를 지정하세요.")
     try:

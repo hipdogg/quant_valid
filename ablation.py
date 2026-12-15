@@ -17,7 +17,7 @@ from quant_valid import (MAX_HOLD_SESSIONS, RECOMMENDATION_COUNT, rank_by_recent
 from validate import version
 from validation_data import collect, read_dataset
 from validation_engine import (
-    Costs, Position, Setup, WARMUP, Window, exit_decision, metrics, ranked_days, run_window,
+    Costs, Position, Setup, WARMUP, Window, exit_decision, metrics, ranked_days, run_window, trailing_stop,
 )
 
 BASE = "현재 기준"
@@ -77,6 +77,8 @@ def individual_orders(dataset, sessions, ranks, window, setup, minimum_horizon=0
                 if price is not None:
                     orders.append((plan.day, code, "완료", price * (1 - setup.costs.sell_rate) / paid - 1))
                     break
+                if setup.trailing and setup.use_stop:
+                    trailing_stop(position, dataset, sessions, index, quote, setup.trailing)
             if price is None:
                 orders.append((plan.day, code, "미해결", None))
     return orders

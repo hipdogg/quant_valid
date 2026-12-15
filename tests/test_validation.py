@@ -89,6 +89,11 @@ class ValidationTests(unittest.TestCase):
         costs = sum(trade[key] for key in ("buy_fee", "sell_fee", "sell_tax", "slippage"))
         self.assertAlmostEqual(trade["net_pnl"], gross - costs)
 
+    def test_ten_position_budget(self):
+        setup = replace(self.a, slots=10)
+        self.assertEqual(order_quantity(self.plan, INITIAL_CASH, INITIAL_CASH, setup), 999)
+        self.assertEqual(order_quantity(self.plan, INITIAL_CASH, INITIAL_CASH, self.a), 1999)
+
     def test_no_duplicate_holding(self):
         ranks = [[] for _ in self.days]
         ranks[60] = [self.plan]
