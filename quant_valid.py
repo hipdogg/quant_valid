@@ -411,6 +411,12 @@ class ReportPresentation:
         return f"${value / self.price_scale:,.2f}"
 
 
+def display_score(value, use_model):
+    if use_model:
+        return f"{value * 100:+.4g}%"
+    return f"{value:.2f}"
+
+
 def save_report(path, report, generated_at, presentation=ReportPresentation()):
     use_model = report.ranking == MULTIFACTOR_RANKING
     use_recent = report.ranking == RECENT_RANKING
@@ -462,10 +468,10 @@ def save_report(path, report, generated_at, presentation=ReportPresentation()):
         if use_recent and plan.return5_percentile is not None:
             factors = (f'<p class="meta">5거래일 수익률 {plan.return5_pct:+.2f}% · '
                        f'5일 수익률 백분위 {plan.return5_percentile:.2f}</p>') + factors
-        score = f"선정 점수 {plan.score:.2f}"
+        score = f"선정 점수 {display_score(plan.score, use_model)}"
         if use_model:
             policies = {"fixed": "기준 돌파", "early": "이른 진입", "confirmed": "3일 고점 돌파"}
-            score = f"위험 반영 점수 {plan.score:+.2%}"
+            score = f"위험 반영 점수 {display_score(plan.score, use_model)}"
             factors = (f'<p class="meta">주문당 예상 순수익 {plan.forecast_net:+.2%} · '
                        f'{report.hold_days}거래일 예상 수익률 {plan.forecast_return:+.2%} · '
                        f'예상 최대 하방폭 {plan.forecast_downside:.2%}</p>'
@@ -606,10 +612,13 @@ def run(args):
     print(f"수집 기간 {report.start} ~ {report.end} | 기준 거래일 {report.session}")
     print(f"수집 성공 {report.received:,}/{report.total:,} | "
           f"조건 충족 {report.eligible:,} | 선정 {len(picks)}")
-    print("순위  시장  코드    종목명  종가  진입가  손절가  익절가  점수")
+    use_model = report.ranking == MULTIFACTOR_RANKING
+    score_label = "위험 반영 점수" if use_model else "점수"
+    print(f"순위  시장  코드    종목명  종가  진입가  손절가  익절가  {score_label}")
     for rank, plan in enumerate(picks, 1):
         print(f"{rank:>4}  {plan.stock.market}  {plan.stock.code}  {plan.stock.name}  "
-              f"{plan.close:,}  {plan.entry:,}  {plan.stop:,}  {plan.target:,}  {plan.score:.2f}")
+              f"{plan.close:,}  {plan.entry:,}  {plan.stop:,}  {plan.target:,}  "
+              f"{display_score(plan.score, use_model)}")
 
     print(f"보고서 저장: {report_path.resolve()}")
 
