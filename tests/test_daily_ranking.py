@@ -107,7 +107,8 @@ class DailyRankingTests(unittest.TestCase):
         stdout = StringIO()
         with (TemporaryDirectory() as directory, redirect_stdout(stdout),
               patch.object(q, "analyze", return_value=report) as analyze):
-            with patch("sys.argv", ["quant_valid.py", "--report-dir", directory]):
+            with patch("sys.argv", ["quant_valid.py", "--report-dir", directory,
+                                    "--ranking", "multifactor"]):
                 q.main()
             options = analyze.call_args.kwargs
             self.assertEqual(options["ranking"], q.MULTIFACTOR_RANKING)
@@ -119,6 +120,54 @@ class DailyRankingTests(unittest.TestCase):
             self.assertIn("20거래일째 종가", html)
             self.assertIn("위험 반영 점수 +0.0032%", html)
             self.assertIn("+0.0032%", stdout.getvalue())
+
+    def test_volatility_breakout_add_and_default_report(self):
+        bars = [q.Bar(self.day - timedelta(days=69 - i), close - 1, close + 2,
+                      close - 2, close, 1_000 + i)
+                for i, close in enumerate(range(100, 170))]
+        plan = replace(self.plan, day=self.day, close=169, trend_ok=True,
+                       turnover20_krw=6_000_000_000)
+        ranked, = q.rank_by_volatility_breakout([plan], {self.stock: bars})
+        self.assertEqual(ranked.breakout_add, 2)
+        self.assertEqual(ranked.previous_range, 4)
+        self.assertEqual((ranked.entry, ranked.stop, ranked.target), (171, 0, 0))
+        self.assertIsNotNone(ranked.past_breakout_return_pct)
+
+        report = q.Analysis(self.day, self.day, self.day, 1, 1, 1, [ranked],
+                            market_states={"KOSPI": False},
+                            ranking=q.VOLATILITY_BREAKOUT_RANKING, hold_days=1)
+        stdout = StringIO()
+        with (TemporaryDirectory() as directory, redirect_stdout(stdout),
+              patch.object(q, "analyze", return_value=report) as analyze):
+            with patch("sys.argv", ["quant_valid.py", "--report-dir", directory]):
+                q.main()
+            self.assertEqual(analyze.call_args.kwargs["ranking"],
+                             q.VOLATILITY_BREAKOUT_RANKING)
+            html = (Path(directory) / f"quant-report-{self.day}.html").read_text()
+            self.assertIn("시가에 더할 값", html)
+            self.assertIn("+2원", html)
+            self.assertIn("진입 보류", html)
+            self.assertIn("최대 5개", html)
+            self.assertIn("다음 거래일 시가", html)
+            self.assertIn("+2", stdout.getvalue())
+
+    def test_volatility_breakout_analysis_returns_at_most_five(self):
+        stocks = [self.stock._replace(code=f"{i:06d}") for i in range(1, 9)]
+        bars = self.bars(list(range(100, 170)))
+        with patch.object(q, "listed_stocks", return_value=stocks), \
+             patch.object(q, "history", return_value=bars), \
+             patch.object(q, "kospi_above_sma20", return_value=True), \
+             patch.object(q, "screen", side_effect=lambda stock, *_, **__: replace(
+                 self.plan, stock=stock, score=int(stock.code), trend_ok=True,
+                 close=100_001 if stock.code == "000008" else 100_000,
+                 turnover20_krw=6_000_000_000, breakout_add=2)), \
+             patch.object(q, "rank_by_volatility_breakout", side_effect=lambda plans, _: plans):
+            report = q.analyze(self.day, workers=2, ranking=q.VOLATILITY_BREAKOUT_RANKING)
+        self.assertEqual(len(report.picks), 5)
+        self.assertTrue(all(plan.close <= 100_000 for plan in report.picks))
+        self.assertNotIn("000008", [plan.stock.code for plan in report.picks])
+        self.assertEqual(report.hold_days, 1)
+        self.assertEqual(report.market_states, {"KOSPI": True})
 
     def test_analysis_returns_at_most_ten_ranked_candidates(self):
         stocks = [self.stock._replace(code=f"{i:06d}", market=q.MARKETS[i % 2])
