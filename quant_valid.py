@@ -33,6 +33,7 @@ RECOMMENDATION_COUNT = 10
 MAX_HOLD_SESSIONS = 10
 HOLD_HORIZONS = (10, 20)
 DEFAULT_KR_HOLD_DAYS = 20
+DEFAULT_MODEL = Path(__file__).resolve().parent / "models" / "kospi-ridge-20.json"
 RECENT_WEIGHT = 0.2
 
 
@@ -284,6 +285,7 @@ class Analysis:
     markets: tuple = DEFAULT_MARKETS
     trained_through: Optional[date] = None
     hold_days: int = MAX_HOLD_SESSIONS
+    model_kind: Optional[str] = None
 
 
 def analyze(end, workers, bars_csv=None, market_filter=False, ranking=RECENT_RANKING,
@@ -358,7 +360,8 @@ def analyze(end, workers, bars_csv=None, market_filter=False, ranking=RECENT_RAN
         picks = sorted((p for p in scored if p.score > 0),
                        key=lambda p: (-p.score, p.stock.code))[:RECOMMENDATION_COUNT]
         return Analysis(start, end, session, len(stocks), len(data), len(plans), picks, ranking=ranking,
-                        markets=markets, trained_through=model.trained_through, hold_days=model.horizon)
+                        markets=markets, trained_through=model.trained_through, hold_days=model.horizon,
+                        model_kind=model.order.kind)
     plans = [plan for stock, bars in data.items() if (plan := screen(stock, bars, session))]
     if ranking != BASELINE_RANKING:
         plans = rank_by_trend_efficiency(plans, data)
@@ -413,7 +416,8 @@ def save_report(path, report, generated_at, presentation=ReportPresentation()):
     use_recent = report.ranking == RECENT_RANKING
     use_efficiency = use_recent or report.ranking == TREND_RANKING
     if use_model:
-        ranking_label = "비용 차감 기대수익과 하방 위험 · 실험"
+        model_name = {"ridge": "Ridge", "lgbm": "LightGBM"}.get(report.model_kind, "멀티팩터")
+        ranking_label = f"{model_name} · 비용 차감 기대수익과 하방 위험"
         ranking_rule = f"""
     <p>학습 라벨 종료일 {report.trained_through} · 기대 순수익은 비용 스트레스와 미체결을 포함합니다.
        예상 순수익에서 {report.hold_days}거래일 예상 하방폭의 10%를 뺀 점수가 양수일 때만 표시합니다.</p>
@@ -571,17 +575,18 @@ def run(args):
     kwargs = {}
     if args.universe == "both":
         kwargs["markets"] = MARKETS
-    if args.model is not None:
+    bundled_model = args.ranking == MULTIFACTOR_RANKING and args.model is None
+    if args.ranking == MULTIFACTOR_RANKING:
         from multifactor_model import load_model
 
-        kwargs["model"] = load_model(args.model)
+        kwargs["model"] = load_model(args.model or DEFAULT_MODEL)
         if args.hold_days is not None and args.hold_days != kwargs["model"].horizon:
             raise ValueError("보유기간이 모델의 학습 기간과 다릅니다.")
     report = analyze(end, args.workers, args.bars_csv, market_filter=args.market_filter,
                      ranking=args.ranking, **kwargs)
-    if args.model is None and args.hold_days is not None:
+    if args.ranking != MULTIFACTOR_RANKING and args.hold_days is not None:
         report = replace(report, hold_days=args.hold_days)
-    variant = "" if args.ranking == RECENT_RANKING else f"-{args.ranking}"
+    variant = "" if bundled_model else f"-{args.ranking}"
     if args.market_filter:
         variant += "-market-filter"
     if args.universe == "both":
@@ -596,6 +601,8 @@ def run(args):
         presentation = replace(presentation, market="코스피 · 코스닥")
     save_report(report_path, report, datetime.now(seoul), presentation)
     picks = report.picks
+    if bundled_model:
+        print(f"분석 방식 Ridge · 코스피 · 최대 {report.hold_days}거래일")
     print(f"수집 기간 {report.start} ~ {report.end} | 기준 거래일 {report.session}")
     print(f"수집 성공 {report.received:,}/{report.total:,} | "
           f"조건 충족 {report.eligible:,} | 선정 {len(picks)}")
@@ -619,19 +626,21 @@ def main():
     parser.add_argument("--report-dir", type=Path, default=Path("reports"),
                         help="HTML 보고서 저장 폴더 (기본값: reports)")
     parser.add_argument("--ranking", choices=(RECENT_RANKING, TREND_RANKING, BASELINE_RANKING, MULTIFACTOR_RANKING),
-                        default=RECENT_RANKING, help="후보 순위 방식 (기본값: recent-strength)")
+                        default=MULTIFACTOR_RANKING, help="후보 순위 방식 (기본값: 코스피 Ridge)")
     parser.add_argument("--market-filter", action="store_true",
                         help="신호일 소속 지수가 60거래일 평균 위에 있을 때만 후보 선정")
     parser.add_argument("--csv", type=Path, help="후보와 선정 지표를 CSV에 저장")
     parser.add_argument("--bars-csv", type=Path, help="수집 일봉을 CSV에 저장")
     parser.add_argument("--universe", choices=("kospi", "both"), default="kospi",
                         help="분석 종목 범위 (기본값: kospi)")
-    parser.add_argument("--model", type=Path, help="검증 명령의 --export-model로 생성한 멀티팩터 JSON")
+    parser.add_argument("--model", type=Path, help="기본 Ridge 모델을 대체할 멀티팩터 JSON")
     parser.add_argument("--hold-days", type=int, choices=HOLD_HORIZONS,
                         help="최대 보유 거래일 (기본 20일, 멀티팩터는 모델의 기간)")
     args = parser.parse_args()
-    if (args.ranking == MULTIFACTOR_RANKING) != (args.model is not None):
-        parser.error("--ranking multifactor와 --model을 함께 지정하세요.")
+    if args.model is not None and args.ranking != MULTIFACTOR_RANKING:
+        parser.error("--model은 멀티팩터 순위에 사용할 수 있습니다.")
+    if args.ranking == MULTIFACTOR_RANKING and (args.universe != "kospi" or args.market_filter):
+        parser.error("Ridge는 코스피 전용입니다. 시장 범위나 시장 필터 변경은 --ranking recent-strength를 지정하세요.")
     if args.csv and args.bars_csv and args.csv.resolve() == args.bars_csv.resolve():
         parser.error("후보 CSV와 일봉 CSV는 서로 다른 경로를 지정하세요.")
     try:

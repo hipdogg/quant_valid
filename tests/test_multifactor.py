@@ -48,7 +48,7 @@ class MultifactorTests(unittest.TestCase):
     def test_future_bars_are_outside_the_live_input_and_market_scope(self):
         features, regime = factor_rows([self.plan], {self.stock.code: self.bars},
                                        list(range(2000, 2061)), .5)
-        self.assertEqual(features.shape, (1, len(FEATURES)))
+        self.assertEqual(np.asarray(features).shape, (1, len(FEATURES)))
         self.assertTrue(regime.startswith("상승"))
         self.assertTrue(np.isfinite(features).all())
         with self.assertRaises(ValueError), patch.object(q, "listed_stocks") as listings:

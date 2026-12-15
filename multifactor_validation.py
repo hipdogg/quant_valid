@@ -114,7 +114,8 @@ def daily_signals(dataset, dates, horizon=HORIZON):
             # Comparison uses the same signals whenever KOSPI features are available.
             plans, x, menus, regime = [], np.empty((0, len(FEATURES))), [], ""
             target, order_targets = np.empty((0, 2)), []
-        yield Day(plans, markets["KOSDAQ"], x, menus, regime, target, order_targets)
+        yield Day(plans, markets["KOSDAQ"], np.asarray(x).reshape(-1, len(FEATURES)), menus,
+                  regime, target, order_targets)
 
 
 def training_indices(first_signal, horizon=HORIZON):

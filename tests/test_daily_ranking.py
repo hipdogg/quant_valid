@@ -71,7 +71,8 @@ class DailyRankingTests(unittest.TestCase):
         ) as analyze:
             output = Path(directory)
             csv_path = output / "picks.csv"
-            with patch("sys.argv", ["quant_valid.py", "--report-dir", directory, "--csv", str(csv_path)]):
+            with patch("sys.argv", ["quant_valid.py", "--report-dir", directory, "--csv", str(csv_path),
+                                    "--ranking", "recent-strength"]):
                 q.main()
             with patch("sys.argv", ["quant_valid.py", "--report-dir", directory, "--ranking", "baseline"]):
                 q.main()
@@ -79,7 +80,7 @@ class DailyRankingTests(unittest.TestCase):
                 q.main()
             self.assertEqual([call.kwargs["ranking"] for call in analyze.call_args_list],
                              [q.RECENT_RANKING, q.BASELINE_RANKING, q.TREND_RANKING])
-            primary = (output / f"quant-report-{self.day}.html").read_text()
+            primary = (output / f"quant-report-{self.day}-recent-strength.html").read_text()
             legacy = (output / f"quant-report-{self.day}-baseline.html").read_text()
             legacy_trend = (output / f"quant-report-{self.day}-trend-efficiency.html").read_text()
             self.assertIn("중기 점수 80% + 5일 수익률 백분위 20%", primary)
@@ -95,6 +96,21 @@ class DailyRankingTests(unittest.TestCase):
                 self.assertEqual(float(row["trend_efficiency"]), 1)
                 self.assertEqual(float(row["return5_percentile"]), .5)
                 self.assertEqual(float(row["score"]), .5)
+
+    def test_cli_uses_bundled_kospi_ridge(self):
+        report = q.Analysis(self.day, self.day, self.day, 1, 1, 0, [],
+                            ranking=q.MULTIFACTOR_RANKING, hold_days=20, model_kind="ridge")
+        with TemporaryDirectory() as directory, patch.object(q, "analyze", return_value=report) as analyze:
+            with patch("sys.argv", ["quant_valid.py", "--report-dir", directory]):
+                q.main()
+            options = analyze.call_args.kwargs
+            self.assertEqual(options["ranking"], q.MULTIFACTOR_RANKING)
+            self.assertEqual(options.get("markets", q.DEFAULT_MARKETS), ("KOSPI",))
+            self.assertEqual(options["model"].horizon, 20)
+            self.assertEqual(options["model"].order.kind, "ridge")
+            html = (Path(directory) / f"quant-report-{self.day}.html").read_text()
+            self.assertIn("Ridge", html)
+            self.assertIn("20거래일째 종가", html)
 
     def test_analysis_returns_at_most_ten_ranked_candidates(self):
         stocks = [self.stock._replace(code=f"{i:06d}", market=q.MARKETS[i % 2])

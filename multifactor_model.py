@@ -2,8 +2,7 @@
 import json
 from dataclasses import asdict, dataclass, replace
 from datetime import date
-
-import numpy as np
+from math import fsum, isfinite
 
 from multifactor_features import EXECUTION, FEATURES, POLICIES, REVERSION, execution_row
 from quant_valid import HOLD_HORIZONS, MAX_HOLD_SESSIONS
@@ -19,6 +18,8 @@ class Transform:
     scales: list
 
     def apply(self, values):
+        import numpy as np
+
         values = np.asarray(values, dtype=float)[..., self.indices]
         values = np.where(np.isfinite(values), values, self.centers)
         return np.clip((values - self.centers) / self.scales, -4, 4)
@@ -26,6 +27,8 @@ class Transform:
 
 def fit_transform(values, names, omit_reversion=False):
     """Median impute and discard near duplicates using training data only."""
+    import numpy as np
+
     varying = []
     for j, name in enumerate(names):
         observed = values[np.isfinite(values[:, j]), j]
@@ -53,11 +56,14 @@ class Predictor:
     payload: object
 
     def predict(self, values):
-        transformed = self.transform.apply(values)
         if self.kind == "ridge":
-            coefficients = np.asarray(self.payload)
-            return transformed @ coefficients[1:] + coefficients[0]
-        return self.payload.predict(transformed, num_threads=2)
+            weights = list(zip(self.transform.indices, self.transform.centers,
+                               self.transform.scales, self.payload[1:]))
+            return [self.payload[0] + fsum(
+                weight * max(-4., min(4., (row[index] - center) / scale))
+                for index, center, scale, weight in weights if isfinite(row[index])
+            ) for row in values]
+        return self.payload.predict(self.transform.apply(values), num_threads=2)
 
     def export(self):
         return {"kind": self.kind, "transform": asdict(self.transform),
@@ -65,6 +71,8 @@ class Predictor:
 
 
 def fit_predictor(kind, x, y, names, omit_reversion=False, clip_labels=False):
+    import numpy as np
+
     valid = np.isfinite(y)
     x, y = x[valid], y[valid]
     if len(y) < 150:
@@ -139,16 +147,18 @@ def forecast(x, menus, regime, model):
     order_x = [execution_row(row, plan, policy) for row, menu in zip(x, menus)
                for plan, policy in zip(menu[:width], POLICIES)]
     upside = model.future.predict(x)
-    downside = np.maximum(0., model.adverse.predict(x))
-    order_net = model.order.predict(order_x).reshape(len(x), width)
-    selected = order_net.argmax(axis=1)
+    downside = model.adverse.predict(x)
+    order_net = model.order.predict(order_x)
     forecasts = []
-    for i, order in enumerate(selected):
+    for i in range(len(x)):
+        values = order_net[i * width:(i + 1) * width]
+        order = max(range(width), key=values.__getitem__)
         policy = POLICIES[order]
-        expected = order_net[i, order]
+        expected = values[order]
+        risk = max(0., downside[i])
         odds = model.probabilities.get(f"{policy}/{regime}")
-        forecasts.append(replace(menus[i][order], score=float(expected - RISK_PENALTY * downside[i]),
-                                 forecast_return=float(upside[i]), forecast_downside=float(downside[i]),
+        forecasts.append(replace(menus[i][order], score=float(expected - RISK_PENALTY * risk),
+                                 forecast_return=float(upside[i]), forecast_downside=float(risk),
                                  forecast_net=float(expected), execution_policy=policy,
                                  execution_odds=tuple(odds) if odds else None, regime=regime))
     return forecasts
