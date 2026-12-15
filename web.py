@@ -10,7 +10,7 @@ from threading import Event, Lock, Thread
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from quant_valid import DEFAULT_MARKETS, RECENT_RANKING, analyze
+from quant_valid import DEFAULT_KR_HOLD_DAYS, DEFAULT_MARKETS, RECENT_RANKING, analyze
 
 SEOUL = ZoneInfo("Asia/Seoul")
 PAGE = Path(__file__).with_name("dashboard.html")
@@ -57,7 +57,8 @@ class Dashboard:
         self.stop = Event()
         try:
             cached = json.loads(cache.read_text(encoding="utf-8"))
-            if isinstance(cached, dict) and cached.get("markets") == list(DEFAULT_MARKETS):
+            if (isinstance(cached, dict) and cached.get("markets") == list(DEFAULT_MARKETS)
+                    and cached.get("hold_days") == DEFAULT_KR_HOLD_DAYS):
                 self.report = cached
         except FileNotFoundError:
             pass

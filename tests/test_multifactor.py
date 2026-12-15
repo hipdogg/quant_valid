@@ -28,9 +28,10 @@ class MultifactorTests(unittest.TestCase):
 
     def test_purging_embargo_and_nonoverlapping_training_labels(self):
         first = 350
-        indices = list(training_indices(first))
-        self.assertTrue(all(right - left == HORIZON for left, right in zip(indices, indices[1:])))
-        self.assertLess(indices[-1] + HORIZON, first - EMBARGO)
+        for horizon in (HORIZON, 20):
+            indices = list(training_indices(first, horizon))
+            self.assertTrue(all(right - left == horizon for left, right in zip(indices, indices[1:])))
+            self.assertLess(indices[-1] + horizon, first - EMBARGO)
 
     def test_price_menu_preserves_reward_risk_and_order_costs(self):
         for plan in levels(self.plan, self.bars):
@@ -54,6 +55,14 @@ class MultifactorTests(unittest.TestCase):
             q.analyze(self.day, 1, ranking=q.MULTIFACTOR_RANKING, markets=q.MARKETS, model=object())
         listings.assert_not_called()
 
+    def test_twenty_day_label_uses_twentieth_close_when_neither_barrier_is_hit(self):
+        future = [q.Bar(self.day + timedelta(days=i), 1050, 1100, 1020, 1050 + i, 1)
+                  for i in range(1, 21)]
+        setup = Setup("test", hold=20)
+        net, reason = order_label(self.plan, future, 1, setup)
+        self.assertEqual(reason, "보유기간 만료")
+        self.assertAlmostEqual(net, 1070 * (1 - setup.costs.sell_rate) / (1050 * (1 + setup.costs.buy_rate)) - 1)
+
     def test_ridge_export_and_report_from_inference(self):
         rng = np.random.default_rng(44)
         x = rng.normal(size=(250, len(FEATURES)))
@@ -62,21 +71,24 @@ class MultifactorTests(unittest.TestCase):
         order_x = np.column_stack((x, np.zeros((len(x), 4))))
         predictor = fit_predictor("ridge", x, target, FEATURES)
         order = fit_predictor("ridge", order_x, target, names)
-        model = Model(self.day - timedelta(days=1), predictor, predictor, order, False, {})
+        model = Model(self.day - timedelta(days=1), predictor, predictor, order, False, {}, 20)
         with TemporaryDirectory() as temporary:
             from datetime import datetime
 
             model_path = Path(temporary) / "model.json"
             model.export(model_path)
             restored = load_model(model_path)
+            self.assertEqual(restored.horizon, 20)
             pick, = forecast(x[:1], [levels(self.plan, self.bars)], "상승·저변동", restored)
             expected = forecast(x[:1], [levels(self.plan, self.bars)], "상승·저변동", model)[0]
             self.assertAlmostEqual(expected.forecast_net, pick.forecast_net)
             report = q.Analysis(self.day, self.day, self.day, 1, 1, 1, [pick],
-                                ranking=q.MULTIFACTOR_RANKING, trained_through=restored.trained_through)
+                                ranking=q.MULTIFACTOR_RANKING, trained_through=restored.trained_through,
+                                hold_days=restored.horizon)
             path = Path(temporary) / "report.html"
             q.save_report(path, report, datetime(2026, 12, 1))
             content = path.read_text(encoding="utf-8")
             self.assertIn("주문당 예상 순수익", content)
             self.assertIn("예상 최대 하방폭", content)
             self.assertIn("기준 돌파", content)
+            self.assertIn("20거래일째 종가", content)

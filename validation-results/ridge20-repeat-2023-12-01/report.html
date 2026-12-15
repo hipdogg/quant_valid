@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>코스피 멀티팩터 순차 검증</title>
+<style>
+body { margin: auto; padding: 1rem; max-width: 54rem; font: 1rem/1.55 system-ui; color: #162b40; }
+table { border-collapse: collapse; width: 100%; font-size: .88rem; }
+th,td { padding: .35rem; border-bottom: 1px solid #dce5ee; text-align: right; }
+th:first-child,td:first-child { text-align:left; overflow-wrap:anywhere; }
+section { overflow-x:auto; }
+</style>
+<h1>코스피 멀티팩터 순차 검증</h1>
+<p>입력 2020-12-02 ~ 2023-12-01 · 4개 평가 구간 · 최대 20거래일</p>
+<p>KOSPI 변동성 16.95%, 최대낙폭 34.79% / KOSDAQ 변동성 23.22%, 최대낙폭 38.53%</p>
+<section><table><thead><tr><th>전략</th><th>거래비용</th><th>비용 차감 수익률</th><th>최대 손실폭</th>
+<th>완료 거래</th></tr></thead><tbody><tr><td>recent-strength</td><td>평소 비용</td><td>-25.68%</td><td>30.11%</td><td>199</td></tr><tr><td>코스닥 동일 전략</td><td>평소 비용</td><td>-39.50%</td><td>60.49%</td><td>219</td></tr><tr><td>ridge</td><td>평소 비용</td><td>7.19%</td><td>6.53%</td><td>50</td></tr><tr><td>recent-strength</td><td>더 높은 비용</td><td>-33.66%</td><td>36.80%</td><td>199</td></tr><tr><td>코스닥 동일 전략</td><td>더 높은 비용</td><td>-46.82%</td><td>62.85%</td><td>219</td></tr><tr><td>ridge</td><td>더 높은 비용</td><td>4.15%</td><td>7.54%</td><td>50</td></tr></tbody></table></section>
+<p>평소 비용은 기본 수수료와 세금을, 더 높은 비용은 추가 수수료와 체결 가격 차이까지 반영합니다.</p>
+<p>기본값 채택 기준 ridge 미통과. 시간순 구간별로 계좌를 초기화하고 일별 수익률을 연결했습니다.</p>
+<p>추천 대상은 코스피입니다. 코스닥은 같은 기준 전략의 시장 비교에 사용했습니다.</p>
+<p>예측 지표는 20거래일 간격으로 계산했습니다. 과거 상장·상장폐지 이력, 업종 및 상장주식수, 호가 시계열은
+사용하지 않았습니다. 같은 일봉에서 손절과 익절의 순서가 불명확하면 손절을 우선합니다.</p>
+<p>워크포워드, 국면별 거래당 수익, 거래비용 민감도, 분위별 수익과 데이터 지문은 CSV와 JSON에서 확인할 수 있습니다.</p>
+</html>

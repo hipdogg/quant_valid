@@ -31,6 +31,8 @@ MULTIFACTOR_RANKING = "multifactor"
 DEFAULT_MARKETS = ("KOSPI",)
 RECOMMENDATION_COUNT = 10
 MAX_HOLD_SESSIONS = 10
+HOLD_HORIZONS = (10, 20)
+DEFAULT_KR_HOLD_DAYS = 20
 RECENT_WEIGHT = 0.2
 
 
@@ -85,7 +87,14 @@ def fetch(url, **params):
     for attempt in range(3):
         try:
             with urlopen(request, timeout=12) as response:
-                return response.read().decode("utf-8-sig")
+                data = response.read()
+                try:
+                    return data.decode("utf-8-sig")
+                except UnicodeDecodeError:
+                    charset = response.headers.get_content_charset()
+                    if charset not in ("euc-kr", "cp949"):
+                        raise
+                    return data.decode(charset)
         except OSError as error:
             if attempt == 2 or (
                 isinstance(error, HTTPError) and error.code < 500
@@ -274,6 +283,7 @@ class Analysis:
     ranking: str = BASELINE_RANKING
     markets: tuple = DEFAULT_MARKETS
     trained_through: Optional[date] = None
+    hold_days: int = MAX_HOLD_SESSIONS
 
 
 def analyze(end, workers, bars_csv=None, market_filter=False, ranking=RECENT_RANKING,
@@ -348,7 +358,7 @@ def analyze(end, workers, bars_csv=None, market_filter=False, ranking=RECENT_RAN
         picks = sorted((p for p in scored if p.score > 0),
                        key=lambda p: (-p.score, p.stock.code))[:RECOMMENDATION_COUNT]
         return Analysis(start, end, session, len(stocks), len(data), len(plans), picks, ranking=ranking,
-                        markets=markets, trained_through=model.trained_through)
+                        markets=markets, trained_through=model.trained_through, hold_days=model.horizon)
     plans = [plan for stock, bars in data.items() if (plan := screen(stock, bars, session))]
     if ranking != BASELINE_RANKING:
         plans = rank_by_trend_efficiency(plans, data)
@@ -360,7 +370,8 @@ def analyze(end, workers, bars_csv=None, market_filter=False, ranking=RECENT_RAN
         states = current_market_states(start, session, dates, markets)
         plans = [plan for plan in plans if states[plan.stock.market] is True]
     picks = sorted(plans, key=lambda plan: (-plan.score, plan.stock.code))[:RECOMMENDATION_COUNT]
-    return Analysis(start, end, session, len(stocks), len(data), len(plans), picks, states, ranking, markets)
+    return Analysis(start, end, session, len(stocks), len(data), len(plans), picks, states, ranking, markets,
+                    hold_days=DEFAULT_KR_HOLD_DAYS)
 
 
 def current_market_states(start, session, observed_days, markets=MARKETS):
@@ -405,7 +416,7 @@ def save_report(path, report, generated_at, presentation=ReportPresentation()):
         ranking_label = "비용 차감 기대수익과 하방 위험 · 실험"
         ranking_rule = f"""
     <p>학습 라벨 종료일 {report.trained_through} · 기대 순수익은 비용 스트레스와 미체결을 포함합니다.
-       예상 순수익에서 10일 예상 하방폭의 10%를 뺀 점수가 양수일 때만 표시합니다.</p>
+       예상 순수익에서 {report.hold_days}거래일 예상 하방폭의 10%를 뺀 점수가 양수일 때만 표시합니다.</p>
     <p>목표 익절과 손절의 빈도는 학습 구간에서 같은 주문 규칙과 시장 국면을 공유한 주문의 관측 비율입니다.
        두 가격에 같은 날 도달하면 손절을 우선하며, 시가가 진입가보다 높으면 진입을 건너뜁니다.</p>"""
     elif use_efficiency:
@@ -452,7 +463,8 @@ def save_report(path, report, generated_at, presentation=ReportPresentation()):
             policies = {"fixed": "기준 돌파", "early": "이른 진입", "confirmed": "3일 고점 돌파"}
             score = f"위험 반영 점수 {plan.score:+.2%}"
             factors = (f'<p class="meta">주문당 예상 순수익 {plan.forecast_net:+.2%} · '
-                       f'10일 예상 수익률 {plan.forecast_return:+.2%} · 예상 최대 하방폭 {plan.forecast_downside:.2%}</p>'
+                       f'{report.hold_days}거래일 예상 수익률 {plan.forecast_return:+.2%} · '
+                       f'예상 최대 하방폭 {plan.forecast_downside:.2%}</p>'
                        f'<p class="meta">{policies[plan.execution_policy]} · 코스피 {escape(plan.regime)}</p>')
             if plan.execution_odds:
                 fill, target, stop, expiry, sample = plan.execution_odds
@@ -520,7 +532,7 @@ details p {{ margin-top: .5rem; }}
   {market_note}
   <p class="strategy">다음 거래일에 진입가까지 상승해 해당 가격에 체결할 수 있을 때 매수를 검토합니다.
      손절가 또는 익절가에 먼저 도달하면 청산을 검토합니다.
-     둘 다 닿지 않으면 진입일을 1일째로 세어 {MAX_HOLD_SESSIONS}거래일째 종가 청산을 기준으로 봅니다.</p>
+     둘 다 닿지 않으면 진입일을 1일째로 세어 {report.hold_days}거래일째 종가 청산을 기준으로 봅니다.</p>
   {content}
   <details>
     <summary>선정 조건과 점수 계산</summary>
@@ -563,13 +575,21 @@ def run(args):
         from multifactor_model import load_model
 
         kwargs["model"] = load_model(args.model)
+        if args.hold_days is not None and args.hold_days != kwargs["model"].horizon:
+            raise ValueError("보유기간이 모델의 학습 기간과 다릅니다.")
     report = analyze(end, args.workers, args.bars_csv, market_filter=args.market_filter,
                      ranking=args.ranking, **kwargs)
+    if args.model is None and args.hold_days is not None:
+        report = replace(report, hold_days=args.hold_days)
     variant = "" if args.ranking == RECENT_RANKING else f"-{args.ranking}"
     if args.market_filter:
         variant += "-market-filter"
     if args.universe == "both":
         variant += "-both"
+    if args.hold_days is not None and report.hold_days != DEFAULT_KR_HOLD_DAYS:
+        variant += f"-{report.hold_days}d"
+    elif args.model is not None and report.hold_days != MAX_HOLD_SESSIONS:
+        variant += f"-{report.hold_days}d"
     report_path = args.report_dir / f"quant-report-{report.session}{variant}.html"
     presentation = ReportPresentation()
     if args.universe == "both":
@@ -588,8 +608,8 @@ def run(args):
 
     if args.csv:
         columns = tuple(field.name for field in fields(Plan) if field.name != "stock")
-        save_csv(args.csv, ("rank", *Stock._fields, *columns, "ranking"),
-                 ((rank, *plan.stock, *(getattr(plan, key) for key in columns), report.ranking)
+        save_csv(args.csv, ("rank", *Stock._fields, *columns, "ranking", "hold_days"),
+                 ((rank, *plan.stock, *(getattr(plan, key) for key in columns), report.ranking, report.hold_days)
                   for rank, plan in enumerate(picks, 1)))
 
 
@@ -607,6 +627,8 @@ def main():
     parser.add_argument("--universe", choices=("kospi", "both"), default="kospi",
                         help="분석 종목 범위 (기본값: kospi)")
     parser.add_argument("--model", type=Path, help="검증 명령의 --export-model로 생성한 멀티팩터 JSON")
+    parser.add_argument("--hold-days", type=int, choices=HOLD_HORIZONS,
+                        help="최대 보유 거래일 (기본 20일, 멀티팩터는 모델의 기간)")
     args = parser.parse_args()
     if (args.ranking == MULTIFACTOR_RANKING) != (args.model is not None):
         parser.error("--ranking multifactor와 --model을 함께 지정하세요.")

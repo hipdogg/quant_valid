@@ -2,6 +2,7 @@ import csv
 import unittest
 from dataclasses import replace
 from datetime import date, timedelta
+from email.message import Message
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -47,6 +48,17 @@ class DailyRankingTests(unittest.TestCase):
         self.assertEqual(q.percentiles({"a": 1, "b": 1, "c": 5}), {"a": .25, "b": .25, "c": 1})
         self.assertEqual(q.percentiles({"a": 10}), {"a": .5})
         self.assertEqual(q.rank_by_trend_efficiency([], {}), [])
+
+    def test_provider_declared_euc_kr_for_empty_history(self):
+        from validation_data import source_rows
+
+        headers = Message()
+        headers["Content-Type"] = "text/xml;charset=EUC-KR"
+        with patch.object(q, "urlopen") as urlopen:
+            response = urlopen.return_value.__enter__.return_value
+            response.headers = headers
+            response.read.return_value = "[['날짜', '시가', '고가', '저가', '종가', '거래량']]".encode("euc-kr")
+            self.assertEqual(source_rows("000001", self.day, self.day), [])
 
     def test_default_and_baseline_report_and_csv(self):
         rising = self.bars(list(range(100, 121)))
@@ -104,6 +116,7 @@ class DailyRankingTests(unittest.TestCase):
             report = q.analyze(self.day, workers=2)
         listings.assert_called_once_with("KOSPI")
         self.assertEqual(report.markets, ("KOSPI",))
+        self.assertEqual(report.hold_days, 20)
 
 
 if __name__ == "__main__":

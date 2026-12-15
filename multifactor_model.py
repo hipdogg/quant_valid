@@ -6,6 +6,7 @@ from datetime import date
 import numpy as np
 
 from multifactor_features import EXECUTION, FEATURES, POLICIES, REVERSION, execution_row
+from quant_valid import HOLD_HORIZONS, MAX_HOLD_SESSIONS
 
 MODEL_VERSION = 1
 RISK_PENALTY = .10
@@ -96,12 +97,13 @@ class Model:
     order: Predictor
     adaptive: bool
     probabilities: dict
+    horizon: int = MAX_HOLD_SESSIONS
 
     def export(self, path):
         data = {key: getattr(self, key).export() for key in ("future", "adverse", "order")}
         data.update(version=MODEL_VERSION, trained_through=str(self.trained_through),
                     features=FEATURES, execution=EXECUTION, adaptive=self.adaptive,
-                    probabilities=self.probabilities)
+                    probabilities=self.probabilities, horizon=self.horizon)
         path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 
 
@@ -110,6 +112,9 @@ def load_model(path):
     if (raw.get("version") != MODEL_VERSION or tuple(raw.get("features", [])) != FEATURES
             or tuple(raw.get("execution", [])) != EXECUTION):
         raise ValueError("모델 버전 또는 팩터 목록 불일치")
+    horizon = raw.get("horizon", MAX_HOLD_SESSIONS)
+    if type(horizon) is not int or horizon not in HOLD_HORIZONS:
+        raise ValueError("모델 보유기간 오류")
     predictors = []
     for key in ("future", "adverse", "order"):
         spec = raw[key]
@@ -122,7 +127,8 @@ def load_model(path):
         elif spec["kind"] != "ridge":
             raise ValueError("지원하지 않는 예측 모델")
         predictors.append(Predictor(spec["kind"], transform, payload))
-    return Model(date.fromisoformat(raw["trained_through"]), *predictors, raw["adaptive"], raw["probabilities"])
+    return Model(date.fromisoformat(raw["trained_through"]), *predictors,
+                 raw["adaptive"], raw["probabilities"], horizon)
 
 
 def forecast(x, menus, regime, model):

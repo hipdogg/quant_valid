@@ -225,3 +225,33 @@ Ridge의 상위 10개 다음 시가 기준 평균 10일 수익률은 1.65%, 기�
 [설정과 폴드별 학습 기록](validation-results/multifactor-2026-12-01/run.json) ·
 [검증 비교 HTML](validation-results/multifactor-2026-12-01/report.html) ·
 [캐시 재생으로 생성한 추천 HTML](validation-results/multifactor-2026-12-01/historical-signal.html)
+
+## Ridge 재검증 · 최대 20거래일
+
+`python quant_valid.py`의 코스피 보고서는 최대 **20거래일**을 사용합니다. 손절가나 익절가에
+도달하면 먼저 청산하는 계획입니다. 순위 기본값은 기존 `recent-strength`입니다.
+10일 보고서를 다시 보려면 `--hold-days 10`을 지정합니다. 멀티팩터 보고서는 선택한
+모델의 학습 기간을 사용합니다.
+
+같은 최대 20거래일 조건에서 기존 순위와 Ridge를 비교했습니다. 진입·손절·익절 및
+최대 5종목 보유, 종목당 20% 상한은 함께 적용했습니다. 각 표본 안에서 초기 시세로
+학습하고 이후 네 구간을 시간순으로 평가했습니다.
+
+| 실제 평가 기간 | 기존 전략 · 평소 비용 | Ridge · 평소 비용 | 기존 전략 · 더 높은 비용 | Ridge · 더 높은 비용 |
+|---|---:|---:|---:|---:|
+| 2022-04-11~2023-12-01 | −25.68% | +7.19% | −33.66% | +4.15% |
+| 2025-04-10~2026-12-01 | −5.33% | +7.04% | −13.62% | +0.64% |
+
+Ridge는 두 표본 전체에서 양수였지만, 평소 비용 기준으로 세부 8개 구간 중 5개에서
+기존 전략을 앞섰고 4개에서 수익이 났습니다. 이전 표본의 Ridge 완료 거래는 50건으로,
+두 표본 모두 기본 순위 교체 기준을 충족하지 못했습니다. 두 표본은 서로 겹치지 않으며
+현재 상장종목으로 과거를 재구성하는 생존편향이 있습니다. 2026-12-01 이후
+2026-12-14까지 완료된 코스피 거래일은 9일로 새 20거래일 검증에 부족합니다.
+
+```sh
+python multifactor_validation.py --start 2023-12-02 --end 2026-12-01 --hold-days 20 --ridge-only --export-model
+python quant_valid.py --ranking multifactor --model reports/multifactor-validation/ridge.json
+```
+
+[이전 표본 결과](validation-results/ridge20-repeat-2023-12-01/report.html) ·
+[최근 표본 결과](validation-results/ridge20-repeat-2026-12-01/report.html)
