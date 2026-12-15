@@ -27,6 +27,8 @@ from market_filter import MARKET_SMA, MARKETS, market_trends
 RECENT_RANKING = "recent-strength"
 TREND_RANKING = "trend-efficiency"
 BASELINE_RANKING = "baseline"
+MULTIFACTOR_RANKING = "multifactor"
+DEFAULT_MARKETS = ("KOSPI",)
 RECOMMENDATION_COUNT = 10
 MAX_HOLD_SESSIONS = 10
 RECENT_WEIGHT = 0.2
@@ -67,6 +69,12 @@ class Plan:
     efficiency_percentile: Optional[float] = None
     return5_pct: Optional[float] = None
     return5_percentile: Optional[float] = None
+    forecast_return: Optional[float] = None
+    forecast_downside: Optional[float] = None
+    forecast_net: Optional[float] = None
+    execution_policy: Optional[str] = None
+    execution_odds: Optional[tuple] = None
+    regime: Optional[str] = None
 
 
 def fetch(url, **params):
@@ -114,7 +122,12 @@ def listed_stocks(market):
     ]
 
 
-def history(stock, start, end):
+def history(stock, start, end, calendar=None):
+    if calendar is not None:
+        from validation_data import clean_stock, source_rows
+
+        bars, _ = clean_stock(source_rows(stock.code, start, end), calendar, Counter())
+        return list(bars.values())
     raw = fetch(
         "https://api.finance.naver.com/siseJson.naver",
         symbol=stock.code, requestType=1, timeframe="day",
@@ -259,19 +272,33 @@ class Analysis:
     picks: list[Plan]
     market_states: Optional[dict[str, Optional[bool]]] = None
     ranking: str = BASELINE_RANKING
+    markets: tuple = DEFAULT_MARKETS
+    trained_through: Optional[date] = None
 
 
-def analyze(end, workers, bars_csv=None, market_filter=False, ranking=RECENT_RANKING):
+def analyze(end, workers, bars_csv=None, market_filter=False, ranking=RECENT_RANKING,
+            markets=DEFAULT_MARKETS, model=None):
     start = end - timedelta(days=119)
     stocks = []
-    for market in ("KOSPI", "KOSDAQ"):
+    calendar = None
+    if ranking == MULTIFACTOR_RANKING:
+        from validation_data import index_closes, source_rows
+
+        if markets != DEFAULT_MARKETS or model is None or market_filter:
+            raise ValueError("멀티팩터 모드는 코스피 전용 모델과 자체 시장 국면을 사용합니다.")
+        index = index_closes(source_rows("KOSPI", start, end), start, end)
+        calendar = sorted(index)
+        if len(calendar) < 61:
+            raise ValueError("코스피 지수 일봉이 61개 미만입니다.")
+    for market in markets:
         listed = sorted(listed_stocks(market))
         stocks.extend(listed)
         print(f"{market} {len(listed):,}종목", file=sys.stderr, flush=True)
 
     data, failures = {}, []
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        requests = {pool.submit(history, stock, start, end): stock for stock in stocks}
+        requests = {pool.submit(history, stock, start, end, *([calendar] if calendar is not None else [])): stock
+                    for stock in stocks}
         for count, result in enumerate(as_completed(requests), 1):
             stock = requests[result]
             try:
@@ -287,7 +314,7 @@ def analyze(end, workers, bars_csv=None, market_filter=False, ranking=RECENT_RAN
                  ((*stock, *bar) for stock in sorted(data) for bar in data[stock]))
     for stock, error in failures[:10]:
         print(f"수집 실패 {stock.code} {stock.name}: {error}", file=sys.stderr)
-    for market in ("KOSPI", "KOSDAQ"):
+    for market in markets:
         total = sum(stock.market == market for stock in stocks)
         missing = sum(stock.market == market for stock, _ in failures)
         if not total or missing / total > 0.05:
@@ -300,6 +327,28 @@ def analyze(end, workers, bars_csv=None, market_filter=False, ranking=RECENT_RAN
     if (end - session).days > 7 or count < 0.8 * len(stocks):
         raise ValueError(f"최신 거래일을 충분히 확인할 수 없습니다 ({session}, {count}종목)")
 
+    if ranking == MULTIFACTOR_RANKING:
+        from multifactor_features import factor_rows, levels, market_breadth
+        from multifactor_model import forecast
+
+        if session != calendar[-1] or session <= model.trained_through:
+            raise ValueError("지수와 종목의 기준 거래일이 일치하고 학습 종료일보다 뒤여야 합니다.")
+        dates = calendar[-61:]
+        aligned = {stock.code: bars[-61:] for stock, bars in data.items()
+                   if [bar.day for bar in bars[-61:]] == dates}
+        # Breadth only needs the same two dated endpoints used in the backtest.
+        past = {stock.code: bar for stock, bars in data.items()
+                for bar in bars if bar.day == dates[-21]}
+        current = {stock.code: bars[-1] for stock, bars in data.items() if bars and bars[-1].day == session}
+        plans = [plan for stock in data if stock.code in aligned and current[stock.code].volume
+                 and (plan := screen(stock, aligned[stock.code], session))]
+        x, regime = factor_rows(plans, aligned, [index[day] for day in dates], market_breadth(current, past))
+        menus = [levels(plan, aligned[plan.stock.code]) for plan in plans]
+        scored = forecast(x, menus, regime, model)
+        picks = sorted((p for p in scored if p.score > 0),
+                       key=lambda p: (-p.score, p.stock.code))[:RECOMMENDATION_COUNT]
+        return Analysis(start, end, session, len(stocks), len(data), len(plans), picks, ranking=ranking,
+                        markets=markets, trained_through=model.trained_through)
     plans = [plan for stock, bars in data.items() if (plan := screen(stock, bars, session))]
     if ranking != BASELINE_RANKING:
         plans = rank_by_trend_efficiency(plans, data)
@@ -308,17 +357,17 @@ def analyze(end, workers, bars_csv=None, market_filter=False, ranking=RECENT_RAN
     states = None
     if market_filter:
         dates = {bar.day for bars in data.values() for bar in bars if bar.day <= session}
-        states = current_market_states(start, session, dates)
+        states = current_market_states(start, session, dates, markets)
         plans = [plan for plan in plans if states[plan.stock.market] is True]
     picks = sorted(plans, key=lambda plan: (-plan.score, plan.stock.code))[:RECOMMENDATION_COUNT]
-    return Analysis(start, end, session, len(stocks), len(data), len(plans), picks, states, ranking)
+    return Analysis(start, end, session, len(stocks), len(data), len(plans), picks, states, ranking, markets)
 
 
-def current_market_states(start, session, observed_days):
+def current_market_states(start, session, observed_days, markets=MARKETS):
     from validation_data import index_closes, source_rows
 
     indices = {}
-    for market in MARKETS:
+    for market in markets:
         try:
             indices[market] = index_closes(source_rows(market, start, session), start, session)
         except (OSError, ValueError) as error:
@@ -331,7 +380,7 @@ def current_market_states(start, session, observed_days):
 
 @dataclass(frozen=True)
 class ReportPresentation:
-    market: str = "코스피 · 코스닥"
+    market: str = "코스피"
     liquidity: str = "20억 원"
     source: str = "네이버 금융"
     note: str = ""
@@ -349,15 +398,23 @@ class ReportPresentation:
 
 
 def save_report(path, report, generated_at, presentation=ReportPresentation()):
+    use_model = report.ranking == MULTIFACTOR_RANKING
     use_recent = report.ranking == RECENT_RANKING
     use_efficiency = use_recent or report.ranking == TREND_RANKING
-    if use_efficiency:
+    if use_model:
+        ranking_label = "비용 차감 기대수익과 하방 위험 · 실험"
+        ranking_rule = f"""
+    <p>학습 라벨 종료일 {report.trained_through} · 기대 순수익은 비용 스트레스와 미체결을 포함합니다.
+       예상 순수익에서 10일 예상 하방폭의 10%를 뺀 점수가 양수일 때만 표시합니다.</p>
+    <p>목표 익절과 손절의 빈도는 학습 구간에서 같은 주문 규칙과 시장 국면을 공유한 주문의 관측 비율입니다.
+       두 가격에 같은 날 도달하면 손절을 우선하며, 시가가 진입가보다 높으면 진입을 건너뜁니다.</p>"""
+    elif use_efficiency:
         ranking_label = "모멘텀 70% + 추세 효율 30%"
         ranking_rule = """
     <p>모멘텀 = 20거래일 수익률 × 0.6 + 60거래일 수익률 × 0.4</p>
     <p>추세 효율 = 최근 20개 종가 변화 구간의 순상승폭 ÷ 일별 종가 변화 절댓값 합계</p>
     <p>중기 점수 = 모멘텀 백분위 × 0.7 + 추세 효율 백분위 × 0.3.
-       백분위는 같은 날 기본 조건을 통과한 두 시장의 후보를 합쳐 계산하며 0~1로 표시합니다.</p>
+       백분위는 같은 날 분석 범위에서 기본 조건을 통과한 모든 후보로 계산하며 0~1로 표시합니다.</p>
     """
         if use_recent:
             ranking_label = "중기 점수 80% + 5일 수익률 백분위 20%"
@@ -375,7 +432,7 @@ def save_report(path, report, generated_at, presentation=ReportPresentation()):
     market_note = ""
     if report.market_states is not None:
         labels = {True: "진입 허용", False: "진입 보류", None: "자료 부족"}
-        states = " · ".join(f"{market} {labels[report.market_states[market]]}" for market in MARKETS)
+        states = " · ".join(f"{market} {labels[report.market_states[market]]}" for market in report.markets)
         market_note = (f'<p class="strategy">시장 필터 · {states}<br>'
                        f'신호일 지수 종가가 {MARKET_SMA}거래일 평균을 웃도는 시장의 종목만 표시합니다. '
                        '이 설정은 비교 검증용입니다.</p>')
@@ -390,6 +447,17 @@ def save_report(path, report, generated_at, presentation=ReportPresentation()):
         if use_recent and plan.return5_percentile is not None:
             factors = (f'<p class="meta">5거래일 수익률 {plan.return5_pct:+.2f}% · '
                        f'5일 수익률 백분위 {plan.return5_percentile:.2f}</p>') + factors
+        score = f"선정 점수 {plan.score:.2f}"
+        if use_model:
+            policies = {"fixed": "기준 돌파", "early": "이른 진입", "confirmed": "3일 고점 돌파"}
+            score = f"위험 반영 점수 {plan.score:+.2%}"
+            factors = (f'<p class="meta">주문당 예상 순수익 {plan.forecast_net:+.2%} · '
+                       f'10일 예상 수익률 {plan.forecast_return:+.2%} · 예상 최대 하방폭 {plan.forecast_downside:.2%}</p>'
+                       f'<p class="meta">{policies[plan.execution_policy]} · 코스피 {escape(plan.regime)}</p>')
+            if plan.execution_odds:
+                fill, target, stop, expiry, sample = plan.execution_odds
+                factors += (f'<p class="meta">과거 주문 {sample}건 · 체결 {fill:.0%} · 목표 선도달 {target:.0%} · '
+                            f'손절 선도달 {stop:.0%} · 기간 청산 {expiry:.0%}</p>')
         cards.append(f"""
         <article>
           <h2>{rank}. {escape(plan.stock.name)}</h2>
@@ -399,7 +467,7 @@ def save_report(path, report, generated_at, presentation=ReportPresentation()):
             <div class="stop"><dt>손절가</dt><dd>{presentation.price(plan.stop)}</dd></div>
             <div class="target"><dt>익절가</dt><dd>{presentation.price(plan.target)}</dd></div>
           </dl>
-          <p class="meta">선정 점수 {plan.score:.2f} · 계획 손익비 {plan.reward_risk:.2f} 대 1</p>
+          <p class="meta">{score} · 계획 손익비 {plan.reward_risk:.2f} 대 1</p>
           <p class="meta">20거래일 수익률 {plan.return20_pct:+.1f}% ·
              60거래일 수익률 {plan.return60_pct:+.1f}% · ATR 비율 {plan.atr14_pct:.2f}%</p>
           {factors}
@@ -488,13 +556,25 @@ details p {{ margin-top: .5rem; }}
 def run(args):
     seoul = ZoneInfo("Asia/Seoul")
     end = datetime.now(seoul).date() - timedelta(days=1)
+    kwargs = {}
+    if args.universe == "both":
+        kwargs["markets"] = MARKETS
+    if args.model is not None:
+        from multifactor_model import load_model
+
+        kwargs["model"] = load_model(args.model)
     report = analyze(end, args.workers, args.bars_csv, market_filter=args.market_filter,
-                     ranking=args.ranking)
+                     ranking=args.ranking, **kwargs)
     variant = "" if args.ranking == RECENT_RANKING else f"-{args.ranking}"
     if args.market_filter:
         variant += "-market-filter"
+    if args.universe == "both":
+        variant += "-both"
     report_path = args.report_dir / f"quant-report-{report.session}{variant}.html"
-    save_report(report_path, report, datetime.now(seoul))
+    presentation = ReportPresentation()
+    if args.universe == "both":
+        presentation = replace(presentation, market="코스피 · 코스닥")
+    save_report(report_path, report, datetime.now(seoul), presentation)
     picks = report.picks
     print(f"수집 기간 {report.start} ~ {report.end} | 기준 거래일 {report.session}")
     print(f"수집 성공 {report.received:,}/{report.total:,} | "
@@ -514,22 +594,27 @@ def run(args):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="코스피·코스닥 모멘텀 전략 후보 분석")
+    parser = argparse.ArgumentParser(description="코스피 퀀트 전략 후보 분석")
     parser.add_argument("--workers", type=int, choices=range(1, 33), default=12, metavar="1–32")
     parser.add_argument("--report-dir", type=Path, default=Path("reports"),
                         help="HTML 보고서 저장 폴더 (기본값: reports)")
-    parser.add_argument("--ranking", choices=(RECENT_RANKING, TREND_RANKING, BASELINE_RANKING),
+    parser.add_argument("--ranking", choices=(RECENT_RANKING, TREND_RANKING, BASELINE_RANKING, MULTIFACTOR_RANKING),
                         default=RECENT_RANKING, help="후보 순위 방식 (기본값: recent-strength)")
     parser.add_argument("--market-filter", action="store_true",
                         help="신호일 소속 지수가 60거래일 평균 위에 있을 때만 후보 선정")
     parser.add_argument("--csv", type=Path, help="후보와 선정 지표를 CSV에 저장")
     parser.add_argument("--bars-csv", type=Path, help="수집 일봉을 CSV에 저장")
+    parser.add_argument("--universe", choices=("kospi", "both"), default="kospi",
+                        help="분석 종목 범위 (기본값: kospi)")
+    parser.add_argument("--model", type=Path, help="검증 명령의 --export-model로 생성한 멀티팩터 JSON")
     args = parser.parse_args()
+    if (args.ranking == MULTIFACTOR_RANKING) != (args.model is not None):
+        parser.error("--ranking multifactor와 --model을 함께 지정하세요.")
     if args.csv and args.bars_csv and args.csv.resolve() == args.bars_csv.resolve():
         parser.error("후보 CSV와 일봉 CSV는 서로 다른 경로를 지정하세요.")
     try:
         run(args)
-    except (OSError, ValueError, KeyError) as error:
+    except (OSError, ValueError, KeyError, ImportError) as error:
         parser.exit(1, f"분석 실패: {error}\n")
 
 

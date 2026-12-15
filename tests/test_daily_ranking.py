@@ -92,11 +92,18 @@ class DailyRankingTests(unittest.TestCase):
              patch.object(q, "history", return_value=bars), \
              patch.object(q, "screen", side_effect=lambda stock, *_: replace(
                  self.plan, stock=stock, return20_pct=int(stock.code))):
-            report = q.analyze(self.day, workers=2)
+            report = q.analyze(self.day, workers=2, markets=q.MARKETS)
         self.assertEqual(report.ranking, q.RECENT_RANKING)
         self.assertEqual(report.eligible, 12)
         self.assertEqual(len(report.picks), 10)
         self.assertEqual([p.stock.code for p in report.picks], [f"{i:06d}" for i in range(12, 2, -1)])
+
+    def test_default_universe_only_loads_kospi(self):
+        with patch.object(q, "listed_stocks", return_value=[self.stock]) as listings, \
+             patch.object(q, "history", return_value=self.bars(list(range(100, 161)))):
+            report = q.analyze(self.day, workers=2)
+        listings.assert_called_once_with("KOSPI")
+        self.assertEqual(report.markets, ("KOSPI",))
 
 
 if __name__ == "__main__":

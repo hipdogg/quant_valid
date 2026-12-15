@@ -10,7 +10,7 @@ from threading import Event, Lock, Thread
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from quant_valid import RECENT_RANKING, analyze
+from quant_valid import DEFAULT_MARKETS, RECENT_RANKING, analyze
 
 SEOUL = ZoneInfo("Asia/Seoul")
 PAGE = Path(__file__).with_name("dashboard.html")
@@ -56,7 +56,9 @@ class Dashboard:
         self.lock = Lock()
         self.stop = Event()
         try:
-            self.report = json.loads(cache.read_text(encoding="utf-8"))
+            cached = json.loads(cache.read_text(encoding="utf-8"))
+            if isinstance(cached, dict) and cached.get("markets") == list(DEFAULT_MARKETS):
+                self.report = cached
         except FileNotFoundError:
             pass
         except (OSError, ValueError):
@@ -129,7 +131,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="코스피·코스닥 후보 웹 대시보드")
+    parser = argparse.ArgumentParser(description="코스피 후보 웹 대시보드")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=3000)
     parser.add_argument("--workers", type=int, choices=range(1, 33), default=12, metavar="1–32")
