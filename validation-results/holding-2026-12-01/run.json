@@ -1,0 +1,158 @@
+{
+  "input_start": "2023-12-04",
+  "input_end": "2026-12-01",
+  "data": {
+    "zero_volume_valid": 18192,
+    "missing_after_first": 0,
+    "zero_no_ohlc": 25786,
+    "invalid_rows": 81,
+    "suspect_discontinuities": 30,
+    "source": "https://api.finance.naver.com/siseJson.naver",
+    "requested_start": "2023-12-02",
+    "requested_end": "2026-12-01",
+    "listing_snapshot": "2026-12-15T09:13:25+09:00",
+    "listed": 2760,
+    "usable": 2757,
+    "duplicate_listings": 0,
+    "failed_symbols": [
+      "0091L0",
+      "0227D0",
+      "0231Y0"
+    ],
+    "excluded_symbols": [],
+    "index_day_counts": {
+      "KOSPI": 728,
+      "KOSDAQ": 728
+    },
+    "input_sha256": "0cf128b33cf1d811e49dfa859a289df78e79e057e26f6c9609e309c3c99660e2"
+  },
+  "source": {
+    "git_head": "a6c31ea5a021d3832c4bf27165858362bf5bb84c",
+    "source_sha256": "5b109eb6a8f733d34ad4d765de81a3fb5104c95bebcca3d6cba0d516fdb16a3d",
+    "python": "3.12.14"
+  },
+  "holding_sha256": "780716b21b09e0123e38bf6617c81b2a3fbfcd54a3cc10d87ce15a7d31300b22",
+  "costs": {
+    "기본": {
+      "buy_fee": 0.0005,
+      "sell_fee": 0.0005,
+      "tax": 0.002,
+      "slip": 0
+    },
+    "스트레스": {
+      "buy_fee": 0.001,
+      "sell_fee": 0.001,
+      "tax": 0.002,
+      "slip": 0.001
+    }
+  },
+  "top_n": 10,
+  "slots": 10,
+  "common_horizon": 20,
+  "candidates": [
+    {
+      "name": "fixed-5",
+      "hold": 5,
+      "trailing": 0,
+      "risk": 0,
+      "costs": {
+        "buy_fee": 0.0005,
+        "sell_fee": 0.0005,
+        "tax": 0.002,
+        "slip": 0
+      },
+      "favorable_order": false,
+      "market_filter": false,
+      "use_stop": true,
+      "use_target": true,
+      "slots": 10
+    },
+    {
+      "name": "fixed-10",
+      "hold": 10,
+      "trailing": 0,
+      "risk": 0,
+      "costs": {
+        "buy_fee": 0.0005,
+        "sell_fee": 0.0005,
+        "tax": 0.002,
+        "slip": 0
+      },
+      "favorable_order": false,
+      "market_filter": false,
+      "use_stop": true,
+      "use_target": true,
+      "slots": 10
+    },
+    {
+      "name": "fixed-15",
+      "hold": 15,
+      "trailing": 0,
+      "risk": 0,
+      "costs": {
+        "buy_fee": 0.0005,
+        "sell_fee": 0.0005,
+        "tax": 0.002,
+        "slip": 0
+      },
+      "favorable_order": false,
+      "market_filter": false,
+      "use_stop": true,
+      "use_target": true,
+      "slots": 10
+    },
+    {
+      "name": "fixed-20",
+      "hold": 20,
+      "trailing": 0,
+      "risk": 0,
+      "costs": {
+        "buy_fee": 0.0005,
+        "sell_fee": 0.0005,
+        "tax": 0.002,
+        "slip": 0
+      },
+      "favorable_order": false,
+      "market_filter": false,
+      "use_stop": true,
+      "use_target": true,
+      "slots": 10
+    },
+    {
+      "name": "trailing-10",
+      "hold": 10,
+      "trailing": 1.5,
+      "risk": 0,
+      "costs": {
+        "buy_fee": 0.0005,
+        "sell_fee": 0.0005,
+        "tax": 0.002,
+        "slip": 0
+      },
+      "favorable_order": false,
+      "market_filter": false,
+      "use_stop": true,
+      "use_target": true,
+      "slots": 10
+    },
+    {
+      "name": "trailing-20",
+      "hold": 20,
+      "trailing": 1.5,
+      "risk": 0,
+      "costs": {
+        "buy_fee": 0.0005,
+        "sell_fee": 0.0005,
+        "tax": 0.002,
+        "slip": 0
+      },
+      "favorable_order": false,
+      "market_filter": false,
+      "use_stop": true,
+      "use_target": true,
+      "slots": 10
+    }
+  ],
+  "development_pick": "fixed-10",
+  "passes_historical_gate": false
+}

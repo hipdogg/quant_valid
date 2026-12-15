@@ -105,7 +105,7 @@ def run(args):
     rows = [*development, *evaluation]
     args.output.mkdir(parents=True, exist_ok=True)
     with (args.output / "summary.csv").open("w", encoding="utf-8-sig", newline="") as file:
-        writer = csv.DictWriter(file, fieldnames=tuple(rows[0]))
+        writer = csv.DictWriter(file, fieldnames=tuple(rows[0]), lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
     source = Path(__file__).resolve().parent
